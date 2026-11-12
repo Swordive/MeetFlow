@@ -1,0 +1,38 @@
+# Architecture and data model (Stage 1)
+
+## Layers
+- `api/v1` thin HTTP routers: validation, authorisation, hand-off to services or jobs.
+- `services` business logic and deterministic validation (Stage 2+).
+- `integrations` replaceable adapters: LLM, speech recognition, Gmail, Microsoft Graph, storage.
+- `workers` Celery tasks. Every long operation (audio, ASR, diarization, LLM, documents, e-mail, reminders) runs here, never in a request handler.
+- `models` SQLAlchemy 2.0 entities; Alembic owns schema changes.
+
+Principle: **the LLM extracts, the backend decides.** Raw LLM output is validated (Pydantic) and checked against the employee directory before anything is created or any e-mail is sent.
+
+## Entity relationships
+**Organisation:** `departments` 1-N `employees` (self-referencing `manager_id`). `projects` N-M `employees` via `project_members`. `users` (login accounts, with a role) optionally link 1-1 to an `employee`. `speaker_profiles` is 1-1 with an employee and holds an optional voice embedding plus consent. `organisation_settings` is a single row (timezone, confidence thresholds, reminder schedule, MoM formats, retention).
+
+**Meetings:** `meetings` belong to an organiser (employee), project and department, and carry pipeline `status`, `failed_stage`, `failure_reason` and recording-consent fields. Children: `meeting_participants`, `audio_files` (sha256 for duplicate detection), `transcript_segments`, `meeting_topics`, `meeting_decisions`, `meeting_documents` (generated PDF/DOCX/HTML MoM files).
+
+**Transcript:** each segment stores `original_text` (raw ASR, never modified) and `corrected_text` (AI/human corrections) separately, plus `speaker_label`, an optional matched `employee_id`, match confidence and a manual-override flag.
+
+**Decisions:** `meeting_decisions.kind` distinguishes CONFIRMED, PROPOSED, SUGGESTION, HYPOTHETICAL, DISAGREEMENT and UNRESOLVED. `decision_evidence` links each to its transcript segments.
+
+**Tasks:** `tasks` link to their `meeting` and to the current assignee. `task_assignments` is assignee history (a partial unique index allows only one current row per task). `task_updates` is append-only history. `task_evidence` links a task to the exact transcript segments behind it, so every task is traceable. Overdue is derived from deadline and status, so a task never loses its real state. `idempotency_key` prevents duplicate task creation.
+
+**Delivery:** `email_logs` (unique `idempotency_key`, attempts, provider message id, error), `reminder_logs` (unique per task and schedule key, so no duplicate reminders), `notifications` (in-app), `oauth_connections` (tokens stored encrypted), `audit_logs` (append-only).
+
+Conventions: UUID primary keys; `created_at`/`updated_at` everywhere; soft delete (`deleted_at`) on users, employees, departments, projects, meetings and tasks; enums stored as VARCHAR so adding values needs no `ALTER TYPE`; FK and filter columns indexed.
+
+## Additions beyond the spec's table list
+`meeting_documents`, `decision_evidence`, `organisation_settings`, and (Stage 2) `refresh_tokens` and `user_tokens`. Needed for the MoM reference, decision traceability and `/admin/settings`.
+
+## Development checklist
+- [x] Stage 1: structure, config, async DB layer, 24 tables, Alembic wiring, Celery/Redis wiring, Docker Compose, health endpoints, logging, schema tests
+- [ ] Stage 1: generate and commit the initial migration (needs a running Postgres)
+- [x] Stage 2: auth (JWT, rotating refresh tokens, reset, verification), RBAC, user admin, employees/departments/projects, CSV import (needs migration `auth tokens`; integration tests come in Stage 7)
+- [ ] Stage 3: meetings, audio upload and live streaming, transcription, diarization, speaker mapping, job pipeline
+- [ ] Stage 4: LLM provider layer, structured analysis, MoM documents, task extraction and validation
+- [ ] Stage 5: employee matching, auto-assignment, Gmail/Graph e-mail, acknowledgement, reminders
+- [ ] Stage 6: task APIs, history/search, dashboards and analytics
+- [ ] Stage 7: unit, integration and end-to-end tests, Docker verification, final docs

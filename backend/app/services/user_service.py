@@ -1,0 +1,77 @@
+import uuid
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.dependencies import ROLE_RANK
+from app.models import User
+from app.models.enums import Role
+from app.services.audit_service import audit
+from app.services.auth_service import revoke_all_sessions
+from app.services.errors import ServiceError
+
+
+async def list_users(db: AsyncSession, offset: int, limit: int, q: str | None) -> tuple[list[User], int]:
+    stmt = select(User).where(User.deleted_at.is_(None))
+    if q:
+        stmt = stmt.where(User.email.icontains(q, autoescape=True))
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (await db.execute(stmt.order_by(User.email).offset(offset).limit(limit))).scalars().all()
+    return list(rows), total
+
+
+async def _load(db: AsyncSession, user_id: uuid.UUID) -> User:
+    user = await db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        raise ServiceError(404, "User not found.")
+    return user
+
+
+async def _active_super_admins(db: AsyncSession) -> int:
+    stmt = select(func.count()).select_from(User).where(
+        User.role == Role.SUPER_ADMIN, User.is_active.is_(True), User.deleted_at.is_(None)
+    )
+    return (await db.execute(stmt)).scalar_one()
+
+
+def _assert_may_manage(actor: User, target: User, new_role: Role | None) -> None:
+    if actor.id == target.id:
+        raise ServiceError(400, "You cannot change your own role or status.")
+    if actor.role == Role.SUPER_ADMIN:
+        return
+    # Administrators manage only managers and employees, and may grant only those roles.
+    if ROLE_RANK[target.role] >= ROLE_RANK[Role.ADMIN]:
+        raise ServiceError(403, "Only a Super Administrator can modify administrator accounts.")
+    if new_role is not None and ROLE_RANK[new_role] >= ROLE_RANK[Role.ADMIN]:
+        raise ServiceError(403, "Only a Super Administrator can grant administrator roles.")
+
+
+async def set_role(db: AsyncSession, actor: User, user_id: uuid.UUID, role: Role, ip: str | None) -> User:
+    target = await _load(db, user_id)
+    _assert_may_manage(actor, target, role)
+    if target.role == Role.SUPER_ADMIN and role != Role.SUPER_ADMIN and await _active_super_admins(db) <= 1:
+        raise ServiceError(409, "Cannot demote the last active Super Administrator.")
+    old = target.role
+    target.role = role
+    await audit(
+        db, "user.role_changed", actor_id=actor.id, entity_type="user", entity_id=target.id, ip=ip,
+        details={"from": old.value, "to": role.value},
+    )
+    await db.commit()
+    return target
+
+
+async def set_active(db: AsyncSession, actor: User, user_id: uuid.UUID, active: bool, ip: str | None) -> User:
+    target = await _load(db, user_id)
+    _assert_may_manage(actor, target, None)
+    if not active and target.role == Role.SUPER_ADMIN and await _active_super_admins(db) <= 1:
+        raise ServiceError(409, "Cannot deactivate the last active Super Administrator.")
+    target.is_active = active
+    if not active:
+        await revoke_all_sessions(db, target.id)
+    await audit(
+        db, "user.activated" if active else "user.deactivated", actor_id=actor.id,
+        entity_type="user", entity_id=target.id, ip=ip,
+    )
+    await db.commit()
+    return target

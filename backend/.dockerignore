@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+storage/*
+!storage/.gitkeep
+celerybeat-schedule*
+.git
+docs
