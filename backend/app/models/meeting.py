@@ -68,6 +68,7 @@ class AudioFile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     meeting_id: Mapped[uuid.UUID] = fk("meetings.id", ondelete="CASCADE")
     storage_key: Mapped[str] = mapped_column(String(500), unique=True)
+    processed_storage_key: Mapped[str | None] = mapped_column(String(500))  # 16 kHz mono WAV used by ASR/diarization
     original_filename: Mapped[str] = mapped_column(String(300))
     content_type: Mapped[str | None] = mapped_column(String(100))
     size_bytes: Mapped[int] = mapped_column(BigInteger)

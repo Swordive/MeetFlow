@@ -1,0 +1,120 @@
+import datetime as dt
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, File, Query, Request, UploadFile, status
+
+from app.dependencies import CurrentUser, DbSession, AppSettings, Paging, RequireManager
+from app.models.enums import ProcessingStatus
+from app.schemas.common import Page, make_page
+from app.schemas.meeting import (
+    AudioFileRead, MeetingCreate, MeetingDetail, MeetingRead, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
+    ProcessAccepted, ProcessRequest,
+)
+from app.schemas.transcript import SegmentRead, SpeakerCorrection, SpeakerRead
+from app.services import meeting_service
+
+router = APIRouter(prefix="/meetings", tags=["meetings"])
+
+
+def _ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+@router.post("", response_model=MeetingRead, status_code=status.HTTP_201_CREATED, dependencies=[RequireManager])
+async def create_meeting(body: MeetingCreate, request: Request, db: DbSession, settings: AppSettings, user: CurrentUser):
+    return await meeting_service.create_meeting(db, settings, user, body, _ip(request))
+
+
+@router.get("", response_model=Page[MeetingRead])
+async def list_meetings(
+    db: DbSession, user: CurrentUser, paging: Paging,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+    status: ProcessingStatus | None = None,
+    project_id: uuid.UUID | None = None,
+    date_from: dt.datetime | None = None,
+    date_to: dt.datetime | None = None,
+):
+    items, total = await meeting_service.list_meetings(db, user, paging.offset, paging.page_size, q, status, project_id, date_from, date_to)
+    return make_page(MeetingRead, items, total, paging.page, paging.page_size)
+
+
+@router.get("/{meeting_id}", response_model=MeetingDetail)
+async def get_meeting(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    participants, has_audio = await meeting_service.meeting_detail(db, meeting)
+    detail = MeetingDetail.model_validate(meeting)
+    detail.participants = [ParticipantRead.model_validate(p) for p in participants]
+    detail.has_audio = has_audio
+    return detail
+
+
+@router.delete("/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_meeting(meeting_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
+    await meeting_service.delete_meeting(db, user, meeting_id, _ip(request))
+
+
+@router.put("/{meeting_id}/participants", response_model=list[ParticipantRead])
+async def replace_participants(meeting_id: uuid.UUID, body: ParticipantsReplace, request: Request, db: DbSession, user: CurrentUser):
+    rows = await meeting_service.replace_participants(db, user, meeting_id, body, _ip(request))
+    return [ParticipantRead.model_validate(r) for r in rows]
+
+
+@router.post("/{meeting_id}/consent", response_model=MeetingRead)
+async def confirm_consent(meeting_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
+    """Record that all participants have been told about and agreed to the recording."""
+    return await meeting_service.confirm_consent(db, user, meeting_id, _ip(request))
+
+
+@router.post("/{meeting_id}/upload-audio", response_model=AudioFileRead, status_code=status.HTTP_201_CREATED)
+async def upload_audio(
+    meeting_id: uuid.UUID, request: Request, db: DbSession, settings: AppSettings, user: CurrentUser,
+    file: Annotated[UploadFile, File(description="mp3, wav, m4a, mp4, ogg, flac, webm or aac")],
+):
+    length = request.headers.get("content-length")
+    return await meeting_service.upload_audio(
+        db, settings, user, meeting_id, file, int(length) if length and length.isdigit() else None, _ip(request))
+
+
+@router.post("/{meeting_id}/process", response_model=ProcessAccepted, status_code=status.HTTP_202_ACCEPTED)
+async def process_meeting(
+    meeting_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser, body: ProcessRequest | None = None,
+):
+    """Queues the processing pipeline and returns immediately; poll /status for progress.
+    After a failure, call again to resume from the failed stage."""
+    meeting, start = await meeting_service.start_processing(db, user, meeting_id, body or ProcessRequest(), _ip(request))
+    return ProcessAccepted(meeting_id=meeting.id, status=meeting.status, start_stage=start)
+
+
+@router.get("/{meeting_id}/status", response_model=MeetingStatusRead)
+async def get_status(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await meeting_service.meeting_status(db, meeting)
+
+
+@router.get("/{meeting_id}/transcript", response_model=Page[SegmentRead])
+async def get_transcript(
+    meeting_id: uuid.UUID, db: DbSession, user: CurrentUser,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=500)] = 200,
+    speaker_label: Annotated[str | None, Query(max_length=50)] = None,
+    employee_id: uuid.UUID | None = None,
+    from_time: Annotated[float | None, Query(ge=0)] = None,
+    to_time: Annotated[float | None, Query(ge=0)] = None,
+):
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    items, total = await meeting_service.list_segments(
+        db, meeting.id, (page - 1) * page_size, page_size, speaker_label, employee_id, from_time, to_time)
+    return make_page(SegmentRead, items, total, page, page_size)
+
+
+@router.get("/{meeting_id}/speakers", response_model=list[SpeakerRead])
+async def get_speakers(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await meeting_service.list_speakers(db, meeting.id)
+
+
+@router.patch("/{meeting_id}/speakers", response_model=list[SpeakerRead])
+async def correct_speakers(meeting_id: uuid.UUID, body: SpeakerCorrection, request: Request, db: DbSession, user: CurrentUser):
+    """Manually map speaker labels to employees, mark them unidentified (employee_id null), or merge two labels."""
+    return await meeting_service.correct_speakers(db, user, meeting_id, body, _ip(request))

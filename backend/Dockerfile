@@ -3,16 +3,26 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 
-# ffmpeg/libsndfile are needed from Stage 3 (audio preprocessing).
+# ffmpeg/ffprobe: audio validation and conversion. libsndfile: audio I/O for the ML libraries.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg libsndfile1 \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.txt requirements-ml.txt ./
 RUN pip install -r requirements.txt
 
+# Real transcription and diarization: build with  INSTALL_ML=true  (several GB; CPU-only PyTorch by default).
+# For an NVIDIA GPU set TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 (or your CUDA version).
+ARG INSTALL_ML=false
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
+RUN if [ "$INSTALL_ML" = "true" ]; then \
+      pip install -r requirements-ml.txt --extra-index-url "$TORCH_INDEX_URL"; \
+    fi
+
 COPY . .
-RUN useradd --create-home appuser && mkdir -p /app/storage && chown -R appuser /app
+RUN useradd --create-home appuser \
+    && mkdir -p /app/storage /home/appuser/.cache \
+    && chown -R appuser /app /home/appuser
 USER appuser
 
 EXPOSE 8000

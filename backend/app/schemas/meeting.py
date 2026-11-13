@@ -1,0 +1,96 @@
+import datetime as dt
+import uuid
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.enums import MeetingSource, ProcessingStatus
+
+
+class MeetingCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    description: str | None = None
+    scheduled_start: dt.datetime | None = None
+    timezone: str | None = Field(default=None, max_length=64, description="IANA name, e.g. Asia/Kolkata")
+    project_id: uuid.UUID | None = None
+    department_id: uuid.UUID | None = None
+    organiser_id: uuid.UUID | None = Field(default=None, description="Defaults to the creator's employee record")
+    participant_employee_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    guest_names: list[str] = Field(default_factory=list, max_length=100)
+    recording_consent_confirmed: bool = False
+
+
+class MeetingRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    description: str | None
+    scheduled_start: dt.datetime | None
+    timezone: str | None
+    duration_seconds: float | None
+    source: MeetingSource
+    organiser_id: uuid.UUID | None
+    project_id: uuid.UUID | None
+    department_id: uuid.UUID | None
+    recording_consent_confirmed: bool
+    status: ProcessingStatus
+    failed_stage: ProcessingStatus | None
+    failure_reason: str | None
+    created_at: dt.datetime
+
+
+class ParticipantRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    employee_id: uuid.UUID | None
+    display_name: str | None
+    attended: bool | None
+
+
+class MeetingDetail(MeetingRead):
+    participants: list[ParticipantRead] = []
+    has_audio: bool = False
+
+
+class ParticipantsReplace(BaseModel):
+    employee_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
+    guest_names: list[str] = Field(default_factory=list, max_length=100)
+
+
+class AudioFileRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    meeting_id: uuid.UUID
+    original_filename: str
+    content_type: str | None
+    size_bytes: int
+    sha256: str
+    duration_seconds: float | None
+
+
+class MeetingStatusRead(BaseModel):
+    meeting_id: uuid.UUID
+    status: ProcessingStatus
+    progress_percent: int
+    failed_stage: ProcessingStatus | None
+    failure_reason: str | None
+    has_audio: bool
+    segment_count: int
+    processing_started_at: dt.datetime | None
+    processing_completed_at: dt.datetime | None
+
+
+class ProcessRequest(BaseModel):
+    from_stage: ProcessingStatus | None = Field(
+        default=None, description="Resume at a specific stage (TRANSCRIBING or DIARIZING). Defaults to the failed stage."
+    )
+    force: bool = Field(default=False, description="Redo the stage even if its output already exists")
+    num_speakers: int | None = Field(default=None, ge=1, le=20, description="Hint for diarization if known")
+
+
+class ProcessAccepted(BaseModel):
+    meeting_id: uuid.UUID
+    status: ProcessingStatus
+    start_stage: ProcessingStatus

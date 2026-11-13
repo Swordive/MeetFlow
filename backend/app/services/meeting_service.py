@@ -1,0 +1,436 @@
+import asyncio
+import datetime as dt
+import logging
+import uuid
+from collections.abc import AsyncIterator
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import UploadFile
+from sqlalchemy import and_, false, func, or_, select, true, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings
+from app.dependencies import ROLE_RANK
+from app.models import (
+    AudioFile, Department, Employee, Meeting, MeetingDecision, MeetingParticipant, Project, Task, TranscriptSegment, User,
+)
+from app.models.enums import EmployeeStatus, ProcessingStatus, Role
+from app.schemas.meeting import MeetingCreate, ParticipantsReplace, ProcessRequest
+from app.schemas.transcript import SpeakerCorrection, SpeakerRead
+from app.services import audio_service
+from app.services.audit_service import audit
+from app.services.errors import ServiceError
+from app.services.pipeline_service import IN_PROGRESS, PROGRESS, STAGE_ORDER, resolve_start_stage
+from app.utils.storage import FileTooLarge, StorageError, get_storage
+from app.utils.validators import safe_filename, validate_audio_upload
+
+log = logging.getLogger(__name__)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+# ---------- permissions ----------
+def _is_admin(user: User) -> bool:
+    return ROLE_RANK[user.role] >= ROLE_RANK[Role.ADMIN]
+
+
+def can_manage(user: User, meeting: Meeting) -> bool:
+    """Admins manage everything; managers manage meetings they created or organise."""
+    if _is_admin(user):
+        return True
+    if user.role != Role.MANAGER:
+        return False
+    return meeting.created_by_user_id == user.id or (
+        user.employee_id is not None and meeting.organiser_id == user.employee_id
+    )
+
+
+def visibility_clause(user: User):
+    """SQL filter for the meetings this user may see.
+    Admins: all. Managers: their own, ones they attend, and ones their direct reports attend. Employees: ones they attend."""
+    if _is_admin(user):
+        return true()
+    eid = user.employee_id
+    attends = (
+        select(MeetingParticipant.id)
+        .where(MeetingParticipant.meeting_id == Meeting.id, MeetingParticipant.employee_id == eid)
+        .exists()
+        if eid else false()
+    )
+    if user.role != Role.MANAGER:
+        return attends
+    clauses = [Meeting.created_by_user_id == user.id, attends]
+    if eid:
+        clauses.append(Meeting.organiser_id == eid)
+        reports = select(Employee.id).where(Employee.manager_id == eid)
+        clauses.append(
+            select(MeetingParticipant.id)
+            .where(MeetingParticipant.meeting_id == Meeting.id, MeetingParticipant.employee_id.in_(reports))
+            .exists()
+        )
+    return or_(*clauses)
+
+
+async def get_visible_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID) -> Meeting:
+    stmt = select(Meeting).where(Meeting.id == meeting_id, Meeting.deleted_at.is_(None), visibility_clause(user))
+    meeting = (await db.execute(stmt)).scalar_one_or_none()
+    if meeting is None:  # same answer for "missing" and "not yours": no existence leak
+        raise ServiceError(404, "Meeting not found.")
+    return meeting
+
+
+async def get_managed_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID) -> Meeting:
+    meeting = await get_visible_meeting(db, user, meeting_id)
+    if not can_manage(user, meeting):
+        raise ServiceError(403, "You do not have permission to manage this meeting.")
+    return meeting
+
+
+# ---------- create / read ----------
+def _check_timezone(name: str | None, settings: Settings) -> str:
+    tz = name or settings.default_timezone
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ServiceError(422, f"Unknown timezone: {tz}") from None
+    return tz
+
+
+async def _validated_employee_ids(db: AsyncSession, ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    unique = list(dict.fromkeys(ids))
+    if not unique:
+        return []
+    found = set((await db.execute(
+        select(Employee.id).where(Employee.id.in_(unique), Employee.deleted_at.is_(None),
+                                  Employee.status == EmployeeStatus.ACTIVE))).scalars().all())
+    missing = [str(i) for i in unique if i not in found]
+    if missing:
+        raise ServiceError(422, f"Unknown or inactive employee(s): {', '.join(missing)}")
+    return unique
+
+
+def _participant_rows(meeting_id: uuid.UUID, employee_ids: list[uuid.UUID], guests: list[str]) -> list[MeetingParticipant]:
+    rows = [MeetingParticipant(meeting_id=meeting_id, employee_id=e) for e in employee_ids]
+    rows += [MeetingParticipant(meeting_id=meeting_id, display_name=g.strip()[:200]) for g in guests if g.strip()]
+    return rows
+
+
+async def create_meeting(db: AsyncSession, settings: Settings, user: User, data: MeetingCreate, ip: str | None) -> Meeting:
+    tz = _check_timezone(data.timezone, settings)
+    if data.project_id is not None:
+        project = await db.get(Project, data.project_id)
+        if project is None or project.deleted_at is not None:
+            raise ServiceError(422, "Project does not exist.")
+    if data.department_id is not None:
+        department = await db.get(Department, data.department_id)
+        if department is None or department.deleted_at is not None:
+            raise ServiceError(422, "Department does not exist.")
+    organiser_id = data.organiser_id or user.employee_id
+    employee_ids = await _validated_employee_ids(db, data.participant_employee_ids + ([organiser_id] if organiser_id else []))
+    meeting = Meeting(
+        title=data.title.strip(), description=data.description, scheduled_start=data.scheduled_start or _now(),
+        timezone=tz, project_id=data.project_id, department_id=data.department_id,
+        organiser_id=organiser_id, created_by_user_id=user.id,
+        recording_consent_confirmed=data.recording_consent_confirmed,
+        recording_consent_at=_now() if data.recording_consent_confirmed else None,
+    )
+    db.add(meeting)
+    await db.flush()
+    db.add_all(_participant_rows(meeting.id, employee_ids, data.guest_names))
+    await audit(db, "meeting.created", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
+                details={"consent": data.recording_consent_confirmed})
+    await db.commit()
+    return meeting
+
+
+async def list_meetings(
+    db: AsyncSession, user: User, offset: int, limit: int, q: str | None, status: ProcessingStatus | None,
+    project_id: uuid.UUID | None, date_from: dt.datetime | None, date_to: dt.datetime | None,
+) -> tuple[list[Meeting], int]:
+    stmt = select(Meeting).where(Meeting.deleted_at.is_(None), visibility_clause(user))
+    if q:
+        stmt = stmt.where(Meeting.title.icontains(q, autoescape=True))
+    if status:
+        stmt = stmt.where(Meeting.status == status)
+    if project_id:
+        stmt = stmt.where(Meeting.project_id == project_id)
+    if date_from:
+        stmt = stmt.where(Meeting.scheduled_start >= date_from)
+    if date_to:
+        stmt = stmt.where(Meeting.scheduled_start <= date_to)
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (await db.execute(stmt.order_by(Meeting.scheduled_start.desc().nulls_last(), Meeting.created_at.desc())
+                             .offset(offset).limit(limit))).scalars().all()
+    return list(rows), total
+
+
+async def meeting_detail(db: AsyncSession, meeting: Meeting) -> tuple[list[MeetingParticipant], bool]:
+    participants = list((await db.execute(
+        select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting.id))).scalars().all())
+    has_audio = (await db.execute(
+        select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one() > 0
+    return participants, has_audio
+
+
+async def replace_participants(
+    db: AsyncSession, user: User, meeting_id: uuid.UUID, data: ParticipantsReplace, ip: str | None
+) -> list[MeetingParticipant]:
+    meeting = await get_managed_meeting(db, user, meeting_id)
+    ids = await _validated_employee_ids(db, data.employee_ids)
+    existing = (await db.execute(select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting.id))).scalars().all()
+    for row in existing:
+        await db.delete(row)
+    await db.flush()
+    rows = _participant_rows(meeting.id, ids, data.guest_names)
+    db.add_all(rows)
+    await audit(db, "meeting.participants_replaced", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
+                details={"employees": len(ids), "guests": len(data.guest_names)})
+    await db.commit()
+    return rows
+
+
+async def confirm_consent(db: AsyncSession, user: User, meeting_id: uuid.UUID, ip: str | None) -> Meeting:
+    meeting = await get_managed_meeting(db, user, meeting_id)
+    if not meeting.recording_consent_confirmed:
+        meeting.recording_consent_confirmed = True
+        meeting.recording_consent_at = _now()
+        await audit(db, "meeting.consent_confirmed", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip)
+        await db.commit()
+    return meeting
+
+
+async def delete_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID, ip: str | None) -> None:
+    if not _is_admin(user):
+        raise ServiceError(403, "Only administrators can delete meetings.")
+    meeting = await get_visible_meeting(db, user, meeting_id)
+    if meeting.status in IN_PROGRESS:
+        raise ServiceError(409, "This meeting is being processed. Try again when it finishes.")
+    meeting.deleted_at = _now()
+    await audit(db, "meeting.deleted", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip)
+    await db.commit()
+
+
+# ---------- audio upload ----------
+async def _chunks(head: bytes, upload: UploadFile) -> AsyncIterator[bytes]:
+    yield head
+    while block := await upload.read(1024 * 1024):
+        yield block
+
+
+async def register_audio(
+    db: AsyncSession, user: User, meeting: Meeting, key: str, original_name: str, content_type: str | None, size: int,
+    sha256: str, ip: str | None,
+) -> AudioFile:
+    """Validates a stored file (ffprobe), rejects duplicates, and records it. Deletes the file on any rejection."""
+    storage = get_storage()
+    try:
+        try:
+            info = await asyncio.to_thread(audio_service.probe, storage.local_path(key))
+        except audio_service.AudioError as exc:
+            raise ServiceError(422, str(exc)) from None
+        if info.duration is not None and info.duration > 0 and info.duration > get_settings_hours() * 3600:
+            raise ServiceError(422, "The recording is longer than the allowed maximum.")
+        dup = (await db.execute(select(AudioFile.id).where(AudioFile.sha256 == sha256))).first()
+        if dup is not None:
+            raise ServiceError(409, "This recording has already been uploaded.")
+        audio = AudioFile(
+            meeting_id=meeting.id, storage_key=key, original_filename=original_name, content_type=content_type,
+            size_bytes=size, sha256=sha256, duration_seconds=info.duration, sample_rate=info.sample_rate,
+            channels=info.channels, uploaded_by_user_id=user.id,
+        )
+        db.add(audio)
+        if info.duration:
+            meeting.duration_seconds = info.duration
+        await audit(db, "meeting.audio_uploaded", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
+                    details={"size": size, "sha256": sha256})
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            raise ServiceError(409, "This recording has already been uploaded.") from None
+        return audio
+    except BaseException:
+        storage.delete(key)
+        raise
+
+
+def get_settings_hours() -> float:
+    from app.config import get_settings
+
+    return get_settings().max_audio_hours
+
+
+async def upload_audio(
+    db: AsyncSession, settings: Settings, user: User, meeting_id: uuid.UUID, upload: UploadFile,
+    content_length: int | None, ip: str | None,
+) -> AudioFile:
+    meeting = await get_managed_meeting(db, user, meeting_id)
+    if not meeting.recording_consent_confirmed:
+        raise ServiceError(409, "Confirm recording consent before uploading audio.")
+    if meeting.status in IN_PROGRESS:
+        raise ServiceError(409, "This meeting is being processed.")
+    existing = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one()
+    if existing:
+        raise ServiceError(409, "This meeting already has a recording.")
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    if content_length is not None and content_length > max_bytes + 1024 * 1024:
+        raise ServiceError(413, f"File exceeds the {settings.max_upload_mb} MB limit.")
+
+    head = await upload.read(4096)
+    try:
+        ext = validate_audio_upload(upload.filename or "", head, settings.allowed_audio_extension_set)
+    except ValueError as exc:
+        raise ServiceError(422, str(exc)) from None
+
+    storage = get_storage()
+    key = storage.new_key(f"audio/{meeting.id}", ext)
+    try:
+        saved = await storage.save_stream(key, _chunks(head, upload), max_bytes)
+    except FileTooLarge as exc:
+        raise ServiceError(413, str(exc)) from None
+    except StorageError as exc:
+        raise ServiceError(400, str(exc)) from None
+    return await register_audio(db, user, meeting, key, safe_filename(upload.filename or "recording"),
+                                upload.content_type, saved.size, saved.sha256, ip)
+
+
+# ---------- processing ----------
+async def start_processing(
+    db: AsyncSession, user: User, meeting_id: uuid.UUID, req: ProcessRequest, ip: str | None
+) -> tuple[Meeting, ProcessingStatus]:
+    meeting = await get_managed_meeting(db, user, meeting_id)
+    if not meeting.recording_consent_confirmed:
+        raise ServiceError(409, "Confirm recording consent before processing.")
+    if meeting.status in IN_PROGRESS:
+        raise ServiceError(409, "This meeting is already being processed.")
+    has_audio = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one()
+    if not has_audio:
+        raise ServiceError(409, "Upload audio before processing.")
+    if req.from_stage is not None and req.from_stage not in STAGE_ORDER:
+        raise ServiceError(422, f"from_stage must be one of: {', '.join(s.value for s in STAGE_ORDER)}")
+    if meeting.status == ProcessingStatus.COMPLETED and not (req.force or req.from_stage):
+        raise ServiceError(409, "Already processed. Pass force=true or from_stage to reprocess.")
+
+    start = resolve_start_stage(req.from_stage, meeting.failed_stage)
+    if req.force and start == STAGE_ORDER[0]:
+        downstream = (await db.execute(select(func.count()).select_from(Task).where(Task.meeting_id == meeting.id))).scalar_one() \
+            + (await db.execute(select(func.count()).select_from(MeetingDecision).where(MeetingDecision.meeting_id == meeting.id))).scalar_one()
+        if downstream:
+            raise ServiceError(409, "Cannot redo transcription: decisions or tasks already reference the transcript.")
+
+    # Atomic claim: only one request can move the meeting into QUEUED.
+    previous = meeting.status
+    claimed = await db.execute(
+        update(Meeting).where(Meeting.id == meeting.id, Meeting.status == previous)
+        .values(status=ProcessingStatus.QUEUED, failed_stage=None, failure_reason=None))
+    if claimed.rowcount != 1:
+        raise ServiceError(409, "This meeting is already being processed.")
+    await audit(db, "meeting.process_requested", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
+                details={"start_stage": start.value, "force": req.force})
+    await db.commit()
+
+    from app.workers.meeting_tasks import run_pipeline_task  # lazy: keeps Celery out of the import graph for tests
+
+    try:
+        await asyncio.to_thread(run_pipeline_task.delay, str(meeting.id), start.value, req.force, req.num_speakers)
+    except Exception:
+        log.exception("could not enqueue pipeline job")
+        await db.execute(update(Meeting).where(Meeting.id == meeting.id).values(status=previous))
+        await db.commit()
+        raise ServiceError(503, "The job queue is unavailable. Nothing was started; please retry shortly.") from None
+    await db.refresh(meeting)
+    return meeting, start
+
+
+async def meeting_status(db: AsyncSession, meeting: Meeting) -> dict:
+    count = (await db.execute(select(func.count()).select_from(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting.id))).scalar_one()
+    has_audio = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one() > 0
+    return {
+        "meeting_id": meeting.id, "status": meeting.status, "progress_percent": PROGRESS.get(meeting.status, 0),
+        "failed_stage": meeting.failed_stage, "failure_reason": meeting.failure_reason, "has_audio": has_audio,
+        "segment_count": count, "processing_started_at": meeting.processing_started_at,
+        "processing_completed_at": meeting.processing_completed_at,
+    }
+
+
+# ---------- transcript + speakers ----------
+async def list_segments(
+    db: AsyncSession, meeting_id: uuid.UUID, offset: int, limit: int, speaker_label: str | None,
+    employee_id: uuid.UUID | None, from_time: float | None, to_time: float | None,
+) -> tuple[list[TranscriptSegment], int]:
+    stmt = select(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting_id)
+    if speaker_label:
+        stmt = stmt.where(TranscriptSegment.speaker_label == speaker_label)
+    if employee_id:
+        stmt = stmt.where(TranscriptSegment.employee_id == employee_id)
+    if from_time is not None:
+        stmt = stmt.where(TranscriptSegment.end_time >= from_time)
+    if to_time is not None:
+        stmt = stmt.where(TranscriptSegment.start_time <= to_time)
+    total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    rows = (await db.execute(stmt.order_by(TranscriptSegment.segment_index).offset(offset).limit(limit))).scalars().all()
+    return list(rows), total
+
+
+async def list_speakers(db: AsyncSession, meeting_id: uuid.UUID) -> list[SpeakerRead]:
+    T = TranscriptSegment
+    stmt = (
+        select(T.speaker_label, T.employee_id, T.speaker_match_method, T.speaker_manually_set,
+               func.count().label("n"), func.sum(T.end_time - T.start_time).label("secs"),
+               func.avg(T.speaker_match_confidence).label("conf"), Employee.full_name)
+        .outerjoin(Employee, Employee.id == T.employee_id)
+        .where(T.meeting_id == meeting_id)
+        .group_by(T.speaker_label, T.employee_id, T.speaker_match_method, T.speaker_manually_set, Employee.full_name)
+    )
+    merged: dict[str | None, dict] = {}
+    for label, eid, method, manual, n, secs, conf, name in (await db.execute(stmt)).all():
+        slot = merged.setdefault(label, {"n": 0, "secs": 0.0, "best": None})
+        slot["n"] += n
+        slot["secs"] += float(secs or 0)
+        if slot["best"] is None or n > slot["best"][0]:
+            slot["best"] = (n, eid, method, manual, conf, name)
+    out = []
+    for label, slot in merged.items():
+        _, eid, method, manual, conf, name = slot["best"]
+        out.append(SpeakerRead(
+            speaker_label=label, segment_count=slot["n"], total_seconds=round(slot["secs"], 2), employee_id=eid,
+            employee_name=name, confidence=float(conf) if conf is not None else None, method=method,
+            manually_set=bool(manual), needs_confirmation=eid is None and not manual,
+        ))
+    return sorted(out, key=lambda s: (s.speaker_label is None, s.speaker_label or ""))
+
+
+async def correct_speakers(
+    db: AsyncSession, user: User, meeting_id: uuid.UUID, data: SpeakerCorrection, ip: str | None
+) -> list[SpeakerRead]:
+    meeting = await get_managed_meeting(db, user, meeting_id)
+    T = TranscriptSegment
+    labels = set((await db.execute(select(T.speaker_label).where(T.meeting_id == meeting.id).distinct())).scalars().all())
+    for m in data.mappings:
+        if m.speaker_label not in labels:
+            raise ServiceError(422, f"Unknown speaker label: {m.speaker_label}")
+        if m.employee_id is not None and m.merge_into_label:
+            raise ServiceError(422, "Give either employee_id or merge_into_label for a speaker, not both.")
+        if m.merge_into_label and m.merge_into_label not in labels:
+            raise ServiceError(422, f"Unknown speaker label: {m.merge_into_label}")
+        if m.employee_id is not None:
+            emp = await db.get(Employee, m.employee_id)
+            if emp is None or emp.deleted_at is not None or emp.status != EmployeeStatus.ACTIVE:
+                raise ServiceError(422, "Employee does not exist or is inactive.")
+    for m in data.mappings:
+        if m.merge_into_label:
+            await db.execute(update(T).where(T.meeting_id == meeting.id, T.speaker_label == m.speaker_label)
+                             .values(speaker_label=m.merge_into_label))
+            continue
+        await db.execute(
+            update(T).where(T.meeting_id == meeting.id, T.speaker_label == m.speaker_label).values(
+                employee_id=m.employee_id, speaker_match_confidence=1.0 if m.employee_id else None,
+                speaker_match_method="manual" if m.employee_id else None, speaker_manually_set=True))
+    await audit(db, "meeting.speakers_corrected", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
+                details={"mappings": [{"label": m.speaker_label, "employee_id": str(m.employee_id) if m.employee_id else None,
+                                       "merge_into": m.merge_into_label} for m in data.mappings]})
+    await db.commit()
+    return await list_speakers(db, meeting.id)

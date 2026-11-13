@@ -1,0 +1,146 @@
+import logging
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+import httpx
+
+from app.config import Settings
+
+log = logging.getLogger(__name__)
+
+
+class TranscriptionError(Exception):
+    """Permanent failure (bad audio, no speech, rejected request)."""
+
+
+class TransientProviderError(Exception):
+    """Temporary failure (network, rate limit, 5xx). Safe to retry."""
+
+
+@dataclass
+class RawSegment:
+    start: float
+    end: float
+    text: str
+    confidence: float | None
+    language: str | None
+
+
+class Transcriber(Protocol):
+    max_file_bytes: int | None  # None = no limit; otherwise the caller chunks the audio
+
+    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]: ...
+
+
+def _confidence_from_logprob(avg_logprob: float | None) -> float | None:
+    if avg_logprob is None:
+        return None
+    return max(0.0, min(1.0, math.exp(avg_logprob)))
+
+
+class MockTranscriber:
+    """Canned meeting for development and tests. It ignores the audio entirely."""
+
+    max_file_bytes = None
+    SCRIPT = [
+        (0.0, 6.0, "Good morning everyone, I'm Anita, let's start with the project status."),
+        (6.5, 12.0, "Hi, I'm Rahul. The hardware delivery is still pending from the supplier."),
+        (12.5, 18.0, "Okay. Rahul, please contact the supplier and confirm the hardware delivery by Thursday."),
+        (18.5, 21.0, "Sure, I will handle that."),
+        (21.5, 27.0, "Priya, can you complete the testing plan by Friday?"),
+        (27.5, 31.0, "Yes, I'm Priya, and I'll have it ready by Friday."),
+        (31.5, 36.0, "Someone should also look into the backup power options."),
+        (36.5, 41.0, "I think we should delay testing until the hardware arrives."),
+        (41.5, 46.0, "I disagree, we can start the software tests earlier."),
+        (46.5, 52.0, "Fine, let's decide: testing begins after hardware delivery."),
+    ]
+
+    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]:
+        log.warning("MOCK transcription in use: the output is a canned script, not your audio.")
+        return [RawSegment(s, e, t, 0.95, "en") for s, e, t in self.SCRIPT]
+
+
+class FasterWhisperTranscriber:
+    """Local Whisper via faster-whisper. Needs the ML image (INSTALL_ML=true)."""
+
+    max_file_bytes = None
+    _model = None
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def _load(self):
+        if FasterWhisperTranscriber._model is None:
+            try:
+                from faster_whisper import WhisperModel
+            except ImportError:
+                raise RuntimeError(
+                    "faster-whisper is not installed. Rebuild with INSTALL_ML=true (see README)."
+                ) from None
+            s = self.settings
+            FasterWhisperTranscriber._model = WhisperModel(
+                s.whisper_model, device=s.whisper_device, compute_type=s.whisper_compute_type
+            )
+        return FasterWhisperTranscriber._model
+
+    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]:
+        model = self._load()
+        segments, info = model.transcribe(str(wav_path), language=language or None, vad_filter=True)
+        out = []
+        for seg in segments:  # generator: decoding happens here
+            text = seg.text.strip()
+            if text:
+                out.append(RawSegment(float(seg.start), float(seg.end), text,
+                                      _confidence_from_logprob(seg.avg_logprob), info.language))
+        return out
+
+
+class OpenAITranscriber:
+    """OpenAI-compatible /audio/transcriptions endpoint (hosted Whisper)."""
+
+    max_file_bytes = 24 * 1024 * 1024  # the API rejects larger uploads; the caller chunks
+
+    def __init__(self, settings: Settings):
+        if not settings.openai_api_key:
+            raise RuntimeError("OPENAI_API_KEY is required for WHISPER_PROVIDER=openai.")
+        self.settings = settings
+        self.url = (settings.openai_base_url.rstrip("/") or "https://api.openai.com/v1") + "/audio/transcriptions"
+
+    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]:
+        data = {"model": self.settings.openai_transcription_model, "response_format": "verbose_json"}
+        if language:
+            data["language"] = language
+        try:
+            with open(wav_path, "rb") as fh, httpx.Client(timeout=httpx.Timeout(600.0)) as client:
+                resp = client.post(
+                    self.url, data=data, files={"file": (wav_path.name, fh, "audio/wav")},
+                    headers={"Authorization": f"Bearer {self.settings.openai_api_key}"},
+                )
+        except httpx.HTTPError as exc:
+            raise TransientProviderError(f"Transcription request failed: {exc.__class__.__name__}") from None
+        if resp.status_code == 429 or resp.status_code >= 500:
+            raise TransientProviderError(f"Transcription service returned {resp.status_code}")
+        if resp.status_code >= 400:
+            raise TranscriptionError(f"Transcription service rejected the request ({resp.status_code}).")
+        body = resp.json()
+        lang = body.get("language")
+        return [
+            RawSegment(float(s["start"]), float(s["end"]), s["text"].strip(),
+                       _confidence_from_logprob(s.get("avg_logprob")), lang)
+            for s in body.get("segments", []) if s.get("text", "").strip()
+        ]
+
+
+def get_transcriber(settings: Settings) -> Transcriber:
+    provider = settings.whisper_provider
+    if provider == "mock":
+        if settings.is_production:
+            raise RuntimeError("WHISPER_PROVIDER=mock is not allowed in production.")
+        return MockTranscriber()
+    if provider == "faster_whisper":
+        return FasterWhisperTranscriber(settings)
+    if provider == "openai":
+        return OpenAITranscriber(settings)
+    raise RuntimeError(f"Unknown WHISPER_PROVIDER: {provider}")

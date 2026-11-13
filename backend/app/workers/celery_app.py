@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 
 from app.config import get_settings
 
@@ -8,7 +9,7 @@ celery_app = Celery(
     "meeting_intelligence",
     broker=settings.broker_url,
     backend=settings.result_backend,
-    include=[],  # Stage 3+: app.workers.meeting_tasks, email_tasks, reminder_tasks
+    include=["app.workers.meeting_tasks"],  # Stage 5 adds email_tasks, reminder_tasks
 )
 
 celery_app.conf.update(
@@ -23,8 +24,10 @@ celery_app.conf.update(
     task_time_limit=60 * 60,
     task_soft_time_limit=55 * 60,
     task_default_queue="default",
-    task_routes={},  # Stage 3+: route audio/ai/email/reminder tasks to their own queues
-    beat_schedule={},  # Stage 5: periodic reminder scan
+    task_routes={"meeting.*": {"queue": "pipeline"}},  # long jobs get their own queue
+    beat_schedule={
+        "abandon-stale-live-sessions": {"task": "live.cleanup_stale", "schedule": crontab(minute=15)},
+    },  # Stage 5 adds the reminder scan
 )
 
 

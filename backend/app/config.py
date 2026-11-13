@@ -38,13 +38,31 @@ class Settings(BaseSettings):
     auth_rate_limit_per_minute: int = 10
     mail_backend: str = "log"  # Stage 5 adds gmail / microsoft
 
-    # AI providers (Stage 3/4)
+    # Speech and speaker providers (Stage 3)
+    whisper_provider: str = "mock"  # mock | faster_whisper | openai   (mock is refused in production)
+    whisper_model: str = "base"  # faster-whisper model size, e.g. base, small, medium, large-v3
+    whisper_device: str = "cpu"  # cpu | cuda
+    whisper_compute_type: str = "int8"
+    whisper_language: str = ""  # empty = auto-detect
+    openai_transcription_model: str = "whisper-1"
+    diarization_provider: str = "mock"  # mock | none | pyannote  (mock is refused in production)
+    pyannote_model: str = "pyannote/speaker-diarization-3.1"
+    pyannote_auth_token: str = ""
+    speaker_voice_threshold: float = 0.80  # minimum cosine similarity for a voice match
+    speaker_voice_margin: float = 0.05  # best match must beat the runner-up by this much
+
+    # Audio handling (Stage 3)
+    allowed_audio_extensions: str = "mp3,wav,m4a,mp4,ogg,flac,webm,aac"
+    max_audio_hours: float = 6.0
+    pipeline_soft_time_limit_minutes: int = 180
+    live_max_idle_seconds: int = 120
+    live_stale_after_minutes: int = 60
+
+    # LLM (Stage 4)
     llm_provider: str = "openai"
     openai_api_key: str = ""
     openai_base_url: str = ""
     llm_model: str = "gpt-4o"
-    whisper_model: str = "base"
-    pyannote_auth_token: str = ""
 
     # Email (Stage 5)
     email_provider: str = "gmail"
@@ -64,6 +82,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def allowed_audio_extension_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.allowed_audio_extensions.split(",") if e.strip()}
 
     @property
     def broker_url(self) -> str:

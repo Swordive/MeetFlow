@@ -1,0 +1,304 @@
+"""Meeting processing pipeline. Each stage is independently retryable and idempotent.
+
+Stages (Stage 3): TRANSCRIBING -> DIARIZING (incl. speaker-to-employee matching).
+Stage 4 appends ANALYZING, GENERATING_MOM, EXTRACTING_TASKS by adding entries to STAGES.
+Blocking work (ffmpeg, ASR, diarization) runs in threads so a time limit can still interrupt the loop,
+and never while a database transaction is open.
+"""
+import asyncio
+import datetime as dt
+import logging
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.config import Settings
+from app.integrations.pyannote_client import get_diarizer
+from app.integrations.whisper_client import (
+    RawSegment,
+    TranscriptionError,
+    TransientProviderError,
+    get_transcriber,
+)
+from app.models import (
+    AudioFile,
+    Employee,
+    Meeting,
+    MeetingDecision,
+    MeetingParticipant,
+    SpeakerProfile,
+    Task,
+    TranscriptSegment,
+)
+from app.models.enums import NotificationType, ProcessingStatus
+from app.services import audio_service
+from app.services.audio_service import AudioError
+from app.services.notification_service import notify
+from app.services.speaker_logic import Person, Turn, assign_labels, resolve_speakers
+from app.utils.storage import get_storage
+
+log = logging.getLogger(__name__)
+
+PROGRESS = {
+    ProcessingStatus.UPLOADED: 0, ProcessingStatus.QUEUED: 5, ProcessingStatus.TRANSCRIBING: 20,
+    ProcessingStatus.DIARIZING: 60, ProcessingStatus.ANALYZING: 70, ProcessingStatus.GENERATING_MOM: 80,
+    ProcessingStatus.EXTRACTING_TASKS: 90, ProcessingStatus.COMPLETED: 100, ProcessingStatus.FAILED: 0,
+}
+IN_PROGRESS = {
+    ProcessingStatus.QUEUED, ProcessingStatus.TRANSCRIBING, ProcessingStatus.DIARIZING, ProcessingStatus.ANALYZING,
+    ProcessingStatus.GENERATING_MOM, ProcessingStatus.EXTRACTING_TASKS,
+}
+
+
+@dataclass
+class PipelineContext:
+    meeting_id: uuid.UUID
+    settings: Settings
+    sessions: async_sessionmaker[AsyncSession]
+    force: bool = False
+    num_speakers: int | None = None
+    wav_path: Path | None = None
+    duration: float = 0.0
+    extra: dict = field(default_factory=dict)
+
+
+Stage = tuple[ProcessingStatus, Callable[[PipelineContext], Awaitable[None]]]
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(dt.UTC)
+
+
+async def _set_status(ctx: PipelineContext, status: ProcessingStatus) -> None:
+    async with ctx.sessions() as db:
+        await db.execute(update(Meeting).where(Meeting.id == ctx.meeting_id).values(status=status))
+        await db.commit()
+
+
+async def _with_retries(fn: Callable, *args, attempts: int = 3):
+    """Retries transient provider failures with backoff; permanent errors propagate immediately."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except TransientProviderError as exc:
+            if attempt == attempts:
+                raise
+            delay = 2 ** attempt * 5
+            log.warning("transient failure (%s), retry %d/%d in %ds", exc, attempt, attempts - 1, delay)
+            await asyncio.sleep(delay)
+
+
+# ---------- preprocessing ----------
+async def prepare_audio(ctx: PipelineContext) -> None:
+    """Validates the recording and converts it once to 16 kHz mono WAV (reused by every later stage)."""
+    storage = get_storage()
+    async with ctx.sessions() as db:
+        audio = (await db.execute(select(AudioFile).where(AudioFile.meeting_id == ctx.meeting_id))).scalars().first()
+        if audio is None:
+            raise AudioError("This meeting has no audio file.")
+        audio_id, src_key, processed_key = audio.id, audio.storage_key, audio.processed_storage_key
+
+    if processed_key and storage.exists(processed_key) and not ctx.force:
+        wav = storage.local_path(processed_key)
+    else:
+        processed_key = f"processed/{ctx.meeting_id}/{audio_id}.wav"
+        wav = storage.path_for(processed_key)
+        await asyncio.to_thread(audio_service.to_wav_16k_mono, storage.local_path(src_key), wav)
+
+    info = await asyncio.to_thread(audio_service.probe, wav)
+    if not info.duration or info.duration < 1:
+        raise AudioError("The recording is empty or shorter than one second.")
+    if info.duration > ctx.settings.max_audio_hours * 3600:
+        raise AudioError(f"The recording is longer than the {ctx.settings.max_audio_hours:g}-hour limit.")
+
+    async with ctx.sessions() as db:
+        await db.execute(
+            update(AudioFile).where(AudioFile.id == audio_id).values(
+                processed_storage_key=processed_key, duration_seconds=info.duration,
+                sample_rate=info.sample_rate, channels=info.channels,
+            )
+        )
+        await db.execute(update(Meeting).where(Meeting.id == ctx.meeting_id).values(duration_seconds=info.duration))
+        await db.commit()
+    ctx.wav_path, ctx.duration = wav, info.duration
+
+
+# ---------- transcription ----------
+def _transcribe_chunked(transcriber, wav: Path, language: str | None, work_dir: Path) -> list[RawSegment]:
+    limit = getattr(transcriber, "max_file_bytes", None)
+    if not limit or wav.stat().st_size <= limit:
+        return transcriber.transcribe(wav, language)
+    out: list[RawSegment] = []
+    for chunk, offset in audio_service.split_wav(wav, work_dir, chunk_seconds=600):
+        for seg in transcriber.transcribe(chunk, language):
+            out.append(RawSegment(seg.start + offset, seg.end + offset, seg.text, seg.confidence, seg.language))
+    return out
+
+
+async def _has_downstream_work(db: AsyncSession, meeting_id: uuid.UUID) -> bool:
+    tasks = (await db.execute(select(func.count()).select_from(Task).where(Task.meeting_id == meeting_id))).scalar_one()
+    decisions = (await db.execute(
+        select(func.count()).select_from(MeetingDecision).where(MeetingDecision.meeting_id == meeting_id))).scalar_one()
+    return bool(tasks or decisions)
+
+
+async def stage_transcribe(ctx: PipelineContext) -> None:
+    async with ctx.sessions() as db:
+        existing = (await db.execute(
+            select(func.count()).select_from(TranscriptSegment).where(TranscriptSegment.meeting_id == ctx.meeting_id)
+        )).scalar_one()
+        if existing and not ctx.force:
+            log.info("transcript already exists, skipping transcription", extra={"meeting_id": str(ctx.meeting_id)})
+            return
+        if existing and await _has_downstream_work(db, ctx.meeting_id):
+            raise TranscriptionError(
+                "Cannot re-transcribe: decisions or tasks already reference this transcript."
+            )
+
+    transcriber = get_transcriber(ctx.settings)
+    language = ctx.settings.whisper_language or None
+    work_dir = get_storage().path_for(f"tmp/{ctx.meeting_id}/chunks")
+    segments = await _with_retries(_transcribe_chunked, transcriber, ctx.wav_path, language, work_dir)
+    segments = [s for s in segments if s.text.strip()]
+    if not segments:
+        raise TranscriptionError("No speech was detected in the recording.")
+
+    async with ctx.sessions() as db:
+        await db.execute(delete(TranscriptSegment).where(TranscriptSegment.meeting_id == ctx.meeting_id))
+        db.add_all(
+            TranscriptSegment(
+                meeting_id=ctx.meeting_id, segment_index=i, start_time=s.start, end_time=max(s.end, s.start),
+                original_text=s.text,  # raw ASR output: never modified after this point
+                asr_confidence=s.confidence, language=s.language,
+            )
+            for i, s in enumerate(sorted(segments, key=lambda x: x.start))
+        )
+        await db.commit()
+
+
+# ---------- diarization + speaker matching ----------
+async def stage_diarize(ctx: PipelineContext) -> None:
+    async with ctx.sessions() as db:
+        manual = (await db.execute(
+            select(func.count()).select_from(TranscriptSegment).where(
+                TranscriptSegment.meeting_id == ctx.meeting_id, TranscriptSegment.speaker_manually_set.is_(True))
+        )).scalar_one()
+        if manual and not ctx.force:
+            log.warning("manual speaker corrections exist; skipping diarization (use force to overwrite)")
+            return
+
+    diarizer = get_diarizer(ctx.settings)
+    result = await _with_retries(diarizer.diarize, ctx.wav_path, ctx.duration, ctx.num_speakers)
+
+    async with ctx.sessions() as db:
+        segments = list((await db.execute(
+            select(TranscriptSegment).where(TranscriptSegment.meeting_id == ctx.meeting_id)
+            .order_by(TranscriptSegment.segment_index))).scalars().all())
+        if not segments:
+            raise TranscriptionError("There is no transcript to attach speakers to.")
+
+        assigned = assign_labels([(s.start_time, s.end_time) for s in segments], result.turns)
+        texts: dict[str, list[str]] = {}
+        for seg, (label, _ratio) in zip(segments, assigned):
+            seg.speaker_label = label
+            if label:
+                texts.setdefault(label, []).append(seg.original_text)
+
+        # Roster = this meeting's participants who are in the employee directory.
+        rows = (await db.execute(
+            select(Employee).join(MeetingParticipant, MeetingParticipant.employee_id == Employee.id)
+            .where(MeetingParticipant.meeting_id == ctx.meeting_id, Employee.deleted_at.is_(None)))).scalars().all()
+        roster = [Person(str(e.id), e.full_name) for e in rows]
+        profiles = {
+            str(p.employee_id): p.embedding
+            for p in (await db.execute(
+                select(SpeakerProfile).where(
+                    SpeakerProfile.employee_id.in_([e.id for e in rows]),
+                    SpeakerProfile.consent_given.is_(True), SpeakerProfile.embedding.is_not(None)))).scalars().all()
+        }
+        resolutions = resolve_speakers(
+            sorted(texts), texts, result.embeddings, roster, profiles,
+            ctx.settings.speaker_voice_threshold, ctx.settings.speaker_voice_margin,
+        )
+        for seg in segments:
+            r = resolutions.get(seg.speaker_label) if seg.speaker_label else None
+            seg.employee_id = uuid.UUID(r.employee_id) if r and r.employee_id else None
+            seg.speaker_match_confidence = r.confidence if r else None
+            seg.speaker_match_method = r.method if r else None
+            seg.speaker_manually_set = False
+        await db.commit()
+
+
+STAGES: list[Stage] = [
+    (ProcessingStatus.TRANSCRIBING, stage_transcribe),
+    (ProcessingStatus.DIARIZING, stage_diarize),
+    # Stage 4: ANALYZING, GENERATING_MOM, EXTRACTING_TASKS are added here.
+]
+STAGE_ORDER = [s for s, _ in STAGES]
+
+
+def resolve_start_stage(requested: ProcessingStatus | None, failed_stage: ProcessingStatus | None) -> ProcessingStatus:
+    for candidate in (requested, failed_stage):
+        if candidate in STAGE_ORDER:
+            return candidate  # type: ignore[return-value]
+    return STAGE_ORDER[0]
+
+
+async def _mark_failed(sessions, meeting_id: uuid.UUID, stage: ProcessingStatus | None, reason: str) -> None:
+    async with sessions() as db:
+        meeting = await db.get(Meeting, meeting_id)
+        if meeting is None:
+            return
+        meeting.status = ProcessingStatus.FAILED
+        meeting.failed_stage = stage
+        meeting.failure_reason = reason[:1000]
+        await notify(db, meeting.created_by_user_id, NotificationType.MEETING_FAILED,
+                     f"Processing failed: {meeting.title}", reason[:500], meeting_id=meeting_id)
+        await db.commit()
+
+
+async def run_pipeline(
+    sessions: async_sessionmaker[AsyncSession], settings: Settings, meeting_id: uuid.UUID,
+    start_stage: ProcessingStatus, force: bool = False, num_speakers: int | None = None,
+) -> None:
+    ctx = PipelineContext(meeting_id, settings, sessions, force=force, num_speakers=num_speakers)
+    current: ProcessingStatus | None = None
+    try:
+        async with sessions() as db:
+            meeting = await db.get(Meeting, meeting_id)
+            if meeting is None or meeting.deleted_at is not None:
+                log.warning("meeting %s vanished before processing", meeting_id)
+                return
+            if not meeting.recording_consent_confirmed:
+                raise AudioError("Recording consent has not been confirmed for this meeting.")
+            meeting.processing_started_at = meeting.processing_started_at or _now()
+            meeting.processing_completed_at = None
+            await db.commit()
+
+        current = start_stage
+        await _set_status(ctx, start_stage)
+        await prepare_audio(ctx)
+        for status, run in STAGES[STAGE_ORDER.index(start_stage):]:
+            current = status
+            await _set_status(ctx, status)
+            await run(ctx)
+
+        async with sessions() as db:
+            meeting = await db.get(Meeting, meeting_id)
+            meeting.status = ProcessingStatus.COMPLETED
+            meeting.failed_stage = None
+            meeting.failure_reason = None
+            meeting.processing_completed_at = _now()
+            await notify(db, meeting.created_by_user_id, NotificationType.MEETING_PROCESSED,
+                         f"Meeting processed: {meeting.title}", meeting_id=meeting_id)
+            await db.commit()
+    except (AudioError, TranscriptionError) as exc:
+        log.error("pipeline failed at %s: %s", current, exc, extra={"meeting_id": str(meeting_id)})
+        await _mark_failed(sessions, meeting_id, current, str(exc))
+    except Exception as exc:  # unexpected: record it, keep details out of the user-facing message
+        log.exception("pipeline crashed at %s", current, extra={"meeting_id": str(meeting_id)})
+        await _mark_failed(sessions, meeting_id, current, f"Unexpected error during {current.value if current else 'startup'}: {exc.__class__.__name__}. Check the server logs and retry.")

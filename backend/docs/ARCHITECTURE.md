@@ -25,14 +25,21 @@ Principle: **the LLM extracts, the backend decides.** Raw LLM output is validate
 Conventions: UUID primary keys; `created_at`/`updated_at` everywhere; soft delete (`deleted_at`) on users, employees, departments, projects, meetings and tasks; enums stored as VARCHAR so adding values needs no `ALTER TYPE`; FK and filter columns indexed.
 
 ## Additions beyond the spec's table list
-`meeting_documents`, `decision_evidence`, `organisation_settings`, and (Stage 2) `refresh_tokens` and `user_tokens`. Needed for the MoM reference, decision traceability and `/admin/settings`.
+`meeting_documents`, `decision_evidence`, `organisation_settings`, and (Stage 2) `refresh_tokens` and `user_tokens`, and (Stage 3) `live_sessions`, plus `transcript_segments.speaker_match_method` and `audio_files.processed_storage_key`. Needed for the MoM reference, decision traceability and `/admin/settings`.
 
 ## Development checklist
 - [x] Stage 1: structure, config, async DB layer, 24 tables, Alembic wiring, Celery/Redis wiring, Docker Compose, health endpoints, logging, schema tests
 - [ ] Stage 1: generate and commit the initial migration (needs a running Postgres)
 - [x] Stage 2: auth (JWT, rotating refresh tokens, reset, verification), RBAC, user admin, employees/departments/projects, CSV import (needs migration `auth tokens`; integration tests come in Stage 7)
-- [ ] Stage 3: meetings, audio upload and live streaming, transcription, diarization, speaker mapping, job pipeline
+- [x] Stage 3: meetings with role-based visibility, audio upload (magic-byte and ffprobe validation, size limit, duplicate detection), live WebSocket recording with resume, transcription (faster-whisper / OpenAI / mock), diarization (pyannote / none / mock), speaker-to-employee matching, manual speaker correction, Celery pipeline with resumable stages (needs migration `meetings pipeline`)
 - [ ] Stage 4: LLM provider layer, structured analysis, MoM documents, task extraction and validation
 - [ ] Stage 5: employee matching, auto-assignment, Gmail/Graph e-mail, acknowledgement, reminders
 - [ ] Stage 6: task APIs, history/search, dashboards and analytics
 - [ ] Stage 7: unit, integration and end-to-end tests, Docker verification, final docs
+
+## Processing pipeline (Stage 3)
+`POST /meetings/{id}/process` atomically moves the meeting to QUEUED and enqueues one Celery job (queue `pipeline`). The job validates and converts the audio once (16 kHz mono WAV), then runs the stages in `pipeline_service.STAGES`: TRANSCRIBING (stores raw ASR text in `original_text`, never edited afterwards), DIARIZING (assigns speakers by temporal overlap, then maps them to participants using introductions and consented voice profiles). Stage 4 appends ANALYZING, GENERATING_MOM and EXTRACTING_TASKS to the same list; until then a meeting ends as COMPLETED after diarization.
+
+Failure handling: a stage failure sets `status=FAILED`, `failed_stage` and `failure_reason` and notifies the creator. That row is the dead-letter record: nothing is lost, and `/process` resumes from the failed stage. Transient provider errors retry with backoff inside the stage; permanent ones (corrupt audio, no speech) fail immediately.
+
+Identity rules: voice similarity must pass a threshold and beat the runner-up by a margin; introductions must match exactly one participant; if the two disagree, or two speakers map to one person, nobody is assigned. Candidates are limited to the meeting's participant list.

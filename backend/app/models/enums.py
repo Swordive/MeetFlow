@@ -116,3 +116,9 @@ class OAuthProvider(enum.StrEnum):
 class TokenPurpose(enum.StrEnum):
     EMAIL_VERIFICATION = "EMAIL_VERIFICATION"
     PASSWORD_RESET = "PASSWORD_RESET"
+
+
+class LiveSessionStatus(enum.StrEnum):
+    ACTIVE = "ACTIVE"
+    ENDED = "ENDED"
+    ABORTED = "ABORTED"

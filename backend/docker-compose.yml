@@ -50,12 +50,12 @@ services:
       - "8001:8000"
     volumes:
       - media:/app/storage
-      - ./app:/app/app   # live reload in development
-      - ./migrations:/app/migrations   # so generated migrations land on your disk
+      - ./app:/app/app  # live reload in development
+      - ./migrations:/app/migrations  
 
   worker:
     <<: *app
-    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=2
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=2 -Q default,pipeline
 
   scheduler:
     <<: *app

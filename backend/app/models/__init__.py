@@ -13,6 +13,7 @@ from app.models.meeting import (
     MeetingParticipant,
     MeetingTopic,
 )
+from app.models.live_session import LiveSession
 from app.models.notification import EmailLog, Notification, OAuthConnection, ReminderLog
 from app.models.organisation_settings import OrganisationSettings
 from app.models.project import Project, ProjectMember
@@ -25,5 +26,5 @@ __all__ = [
     "SpeakerProfile", "AudioFile", "Meeting", "MeetingDocument", "MeetingParticipant",
     "MeetingTopic", "EmailLog", "Notification", "OAuthConnection", "ReminderLog",
     "OrganisationSettings", "Project", "ProjectMember", "Task", "TaskAssignment",
-    "TaskEvidence", "TaskUpdate", "TranscriptSegment", "User", "RefreshToken", "UserToken",
+    "TaskEvidence", "TaskUpdate", "TranscriptSegment", "User", "RefreshToken", "UserToken", "LiveSession",
 ]

@@ -32,6 +32,7 @@ class TranscriptSegment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     speaker_label: Mapped[str | None] = mapped_column(String(50), index=True)  # e.g. speaker_01
     employee_id: Mapped[uuid.UUID | None] = fk("employees.id", nullable=True, ondelete="SET NULL")
     speaker_match_confidence: Mapped[float | None] = mapped_column(Float)
+    speaker_match_method: Mapped[str | None] = mapped_column(String(40))  # voice | introduction | voice+introduction | manual
     speaker_manually_set: Mapped[bool] = mapped_column(Boolean, default=False)
 
     meeting = relationship("Meeting", back_populates="segments", lazy="raise")
