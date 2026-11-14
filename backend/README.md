@@ -1,6 +1,6 @@
 # Meeting Intelligence: backend
 
-AI-powered meeting-to-task automation. This repository is built in stages; the current state is **Stage 3** (architecture and database, authentication and roles, employees/departments/projects, meetings, audio upload and live recording, transcription, speaker diarization and the background pipeline).
+AI-powered meeting-to-task automation. This repository is built in stages; the current state is **Stage 3** (architecture and database, authentication and roles, employees/departments/projects, meetings, audio upload and live recording, transcription, speaker diarization, the background pipeline, and AI analysis with decisions, tasks and Minutes of Meeting).
 
 ## Run locally
 ```bash
@@ -41,6 +41,25 @@ docker compose up
 **Pipeline behaviour:** processing runs in the Celery worker (queue `pipeline`). Each stage skips work already done, a failure is recorded on the meeting (`status=FAILED`, `failed_stage`, `failure_reason`), and calling `/process` again resumes from the failed stage. Use `from_stage` / `force` to redo a stage deliberately. Voice and introduction matches only ever consider the meeting's participant list; anything uncertain stays unidentified for a human to confirm with `PATCH /meetings/{id}/speakers`.
 
 **Live recording (WebSocket):** `ws://localhost:8001/api/v1/meetings/{id}/live`. Protocol is documented at the top of `app/api/v1/live.py`. First message must be `{"type":"auth","token":"<access token>"}`.
+
+## Stage 4: analysis, tasks and Minutes of Meeting
+```bash
+docker compose build
+docker compose run --rm api alembic revision --autogenerate -m "analysis"   # adds meetings.analysis_json
+docker compose run --rm api alembic upgrade head
+docker compose up
+```
+Pipeline order is now TRANSCRIBING, DIARIZING, ANALYZING, EXTRACTING_TASKS, GENERATING_MOM. For a meeting that already finished Stage 3, call `POST /meetings/{id}/process` with `{"from_stage": "ANALYZING"}`; no re-upload is needed.
+
+With `LLM_PROVIDER=mock` the analysis is canned for the demo meeting. For a real model set `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `LLM_MODEL` (and `OPENAI_BASE_URL` for another OpenAI-compatible provider).
+
+**To get the exact dates from the spec** (Thursday 5 and Friday 6 November), create the demo meeting with `"scheduled_start": "2026-11-02T10:00:00+05:30"`. If a meeting is held on a Friday and someone says "by Friday", the deadline is deliberately flagged as ambiguous instead of guessed.
+
+**What you can read:** `GET /meetings/{id}/decisions` (with transcript evidence), `GET /decisions/{id}`, `GET /meetings/{id}/tasks`, `GET /meetings/{id}/mom` (structured minutes plus the file list), `GET /meetings/{id}/download?format=pdf|docx|html`. `/status` now also reports decision and task counts.
+
+**How tasks are decided:** the model extracts; deterministic code decides. Names are matched against the employee directory (exact, normalised, participant list, speaker, project, department; duplicates are never guessed), deadlines are resolved from the spoken wording using the meeting date and timezone, and a configurable confidence band is computed from the model's score combined with identity, clarity and conflict checks. HIGH tasks are created as `PENDING_VERIFICATION`, ready for Stage 5 to email; MEDIUM tasks are created as `NEEDS_CLARIFICATION` with the reason; LOW items are not tasks and appear under pending issues. Reprocessing never duplicates or deletes tasks.
+
+**Organisation templates:** put `<name>.html.j2` and/or `<name>.docx` in a folder, mount it into the containers and set `MOM_TEMPLATE_DIR`; `organisation_settings.mom_template` selects the name. Anything missing falls back to the built-in `default`.
 
 ## Auth model
 - Registration is limited to e-mails already in the employee directory (`REGISTRATION_REQUIRES_DIRECTORY_MATCH`) and always creates an `EMPLOYEE`. Elevated roles are granted by an admin via `PATCH /users/{id}/role` (Administrators can grant Manager/Employee; only a Super Administrator can grant or modify Administrator).

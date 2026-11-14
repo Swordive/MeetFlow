@@ -78,6 +78,9 @@ class MeetingStatusRead(BaseModel):
     failure_reason: str | None
     has_audio: bool
     segment_count: int
+    decision_count: int = 0
+    task_count: int = 0
+    needs_clarification_count: int = 0
     processing_started_at: dt.datetime | None
     processing_completed_at: dt.datetime | None
 

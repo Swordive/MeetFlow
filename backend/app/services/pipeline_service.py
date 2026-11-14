@@ -1,7 +1,7 @@
 """Meeting processing pipeline. Each stage is independently retryable and idempotent.
 
-Stages (Stage 3): TRANSCRIBING -> DIARIZING (incl. speaker-to-employee matching).
-Stage 4 appends ANALYZING, GENERATING_MOM, EXTRACTING_TASKS by adding entries to STAGES.
+Stages: TRANSCRIBING -> DIARIZING (incl. speaker matching) -> ANALYZING -> EXTRACTING_TASKS -> GENERATING_MOM.
+Later stages (analysis, task extraction, minutes) live in analysis_stages.py.
 Blocking work (ffmpeg, ASR, diarization) runs in threads so a time limit can still interrupt the loop,
 and never while a database transaction is open.
 """
@@ -10,13 +10,13 @@ import datetime as dt
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
+from app.integrations.llm_client import LLMError
 from app.integrations.pyannote_client import get_diarizer
 from app.integrations.whisper_client import (
     RawSegment,
@@ -37,7 +37,11 @@ from app.models import (
 from app.models.enums import NotificationType, ProcessingStatus
 from app.services import audio_service
 from app.services.audio_service import AudioError
+from app.services.analysis_stages import stage_analyze, stage_extract_tasks, stage_generate_mom
+from app.services.document_service import DocumentError
+from app.services.meeting_analysis_service import AnalysisFailed
 from app.services.notification_service import notify
+from app.services.pipeline_context import PipelineContext
 from app.services.speaker_logic import Person, Turn, assign_labels, resolve_speakers
 from app.utils.storage import get_storage
 
@@ -45,25 +49,13 @@ log = logging.getLogger(__name__)
 
 PROGRESS = {
     ProcessingStatus.UPLOADED: 0, ProcessingStatus.QUEUED: 5, ProcessingStatus.TRANSCRIBING: 20,
-    ProcessingStatus.DIARIZING: 60, ProcessingStatus.ANALYZING: 70, ProcessingStatus.GENERATING_MOM: 80,
-    ProcessingStatus.EXTRACTING_TASKS: 90, ProcessingStatus.COMPLETED: 100, ProcessingStatus.FAILED: 0,
+    ProcessingStatus.DIARIZING: 50, ProcessingStatus.ANALYZING: 65, ProcessingStatus.EXTRACTING_TASKS: 80,
+    ProcessingStatus.GENERATING_MOM: 90, ProcessingStatus.COMPLETED: 100, ProcessingStatus.FAILED: 0,
 }
 IN_PROGRESS = {
     ProcessingStatus.QUEUED, ProcessingStatus.TRANSCRIBING, ProcessingStatus.DIARIZING, ProcessingStatus.ANALYZING,
-    ProcessingStatus.GENERATING_MOM, ProcessingStatus.EXTRACTING_TASKS,
+    ProcessingStatus.EXTRACTING_TASKS, ProcessingStatus.GENERATING_MOM,
 }
-
-
-@dataclass
-class PipelineContext:
-    meeting_id: uuid.UUID
-    settings: Settings
-    sessions: async_sessionmaker[AsyncSession]
-    force: bool = False
-    num_speakers: int | None = None
-    wav_path: Path | None = None
-    duration: float = 0.0
-    extra: dict = field(default_factory=dict)
 
 
 Stage = tuple[ProcessingStatus, Callable[[PipelineContext], Awaitable[None]]]
@@ -236,8 +228,11 @@ async def stage_diarize(ctx: PipelineContext) -> None:
 STAGES: list[Stage] = [
     (ProcessingStatus.TRANSCRIBING, stage_transcribe),
     (ProcessingStatus.DIARIZING, stage_diarize),
-    # Stage 4: ANALYZING, GENERATING_MOM, EXTRACTING_TASKS are added here.
+    (ProcessingStatus.ANALYZING, stage_analyze),
+    (ProcessingStatus.EXTRACTING_TASKS, stage_extract_tasks),  # before the minutes, so they can list the tasks
+    (ProcessingStatus.GENERATING_MOM, stage_generate_mom),
 ]
+AUDIO_STAGES = {ProcessingStatus.TRANSCRIBING, ProcessingStatus.DIARIZING}
 STAGE_ORDER = [s for s, _ in STAGES]
 
 
@@ -281,7 +276,8 @@ async def run_pipeline(
 
         current = start_stage
         await _set_status(ctx, start_stage)
-        await prepare_audio(ctx)
+        if start_stage in AUDIO_STAGES:  # later stages work from stored data and need no audio
+            await prepare_audio(ctx)
         for status, run in STAGES[STAGE_ORDER.index(start_stage):]:
             current = status
             await _set_status(ctx, status)
@@ -296,7 +292,7 @@ async def run_pipeline(
             await notify(db, meeting.created_by_user_id, NotificationType.MEETING_PROCESSED,
                          f"Meeting processed: {meeting.title}", meeting_id=meeting_id)
             await db.commit()
-    except (AudioError, TranscriptionError) as exc:
+    except (AudioError, TranscriptionError, AnalysisFailed, LLMError, DocumentError) as exc:
         log.error("pipeline failed at %s: %s", current, exc, extra={"meeting_id": str(meeting_id)})
         await _mark_failed(sessions, meeting_id, current, str(exc))
     except Exception as exc:  # unexpected: record it, keep details out of the user-facing message

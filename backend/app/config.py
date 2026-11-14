@@ -58,11 +58,17 @@ class Settings(BaseSettings):
     live_max_idle_seconds: int = 120
     live_stale_after_minutes: int = 60
 
+    # Documents (Stage 4)
+    mom_template_dir: str = ""  # optional folder of organisation templates (<name>.html.j2, <name>.docx)
+
     # LLM (Stage 4)
-    llm_provider: str = "openai"
+    llm_provider: str = "mock"  # mock | openai (any OpenAI-compatible endpoint)   (mock is refused in production)
     openai_api_key: str = ""
-    openai_base_url: str = ""
-    llm_model: str = "gpt-4o"
+    openai_base_url: str = ""  # e.g. a self-hosted or alternative provider's /v1 URL
+    llm_model: str = "gpt-4o"  # an empty value in .env falls back to this
+    llm_max_retries: int = 2  # corrective retries when the model returns invalid JSON
+    llm_timeout_seconds: float = 120.0
+    llm_temperature: float = 0.0  # a negative value means "do not send a temperature"
 
     # Email (Stage 5)
     email_provider: str = "gmail"

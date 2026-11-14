@@ -2,6 +2,7 @@ import datetime as dt
 import uuid
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Float, Integer, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin, fk, pg_enum
@@ -39,6 +40,9 @@ class Meeting(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     processing_completed_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
     summary: Mapped[str | None] = mapped_column(Text)  # executive summary from analysis
     next_meeting_info: Mapped[str | None] = mapped_column(Text)
+    # Validated LLM analysis snapshot (audit trail + MoM source for parts with no table of their own).
+    # Decisions, topics, tasks and evidence live in relational tables.
+    analysis_json: Mapped[dict | None] = mapped_column(JSONB)
 
     participants = relationship("MeetingParticipant", back_populates="meeting", lazy="raise")
     audio_files = relationship("AudioFile", back_populates="meeting", lazy="raise")

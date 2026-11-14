@@ -63,6 +63,13 @@ class LocalStorage:
         with open(path, "ab") as fh:
             fh.write(data)
 
+    def write_bytes(self, key: str, data: bytes) -> None:
+        path = self.path_for(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_name(path.name + ".part")
+        part.write_bytes(data)
+        os.replace(part, path)
+
     def read_head(self, key: str, n: int = 4096) -> bytes:
         with open(self.path_for(key), "rb") as fh:
             return fh.read(n)

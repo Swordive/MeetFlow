@@ -1,5 +1,8 @@
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:
+      INSTALL_ML: ${INSTALL_ML:-false}
   env_file: .env
   environment: &app-env
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-meeting}:${POSTGRES_PASSWORD:-meeting}@db:5432/${POSTGRES_DB:-meeting_intelligence}
@@ -50,18 +53,25 @@ services:
       - "8001:8000"
     volumes:
       - media:/app/storage
-      - ./app:/app/app  # live reload in development
-      - ./migrations:/app/migrations  
+      - ./app:/app/app   # live reload in development
+      - ./migrations:/app/migrations   # so generated migrations land on your disk
 
   worker:
     <<: *app
     command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=2 -Q default,pipeline
+    volumes:
+      - media:/app/storage
+      - modelcache:/home/appuser/.cache   # downloaded Whisper/pyannote models survive restarts
+      - ./app:/app/app
 
   scheduler:
     <<: *app
     command: celery -A app.workers.celery_app.celery_app beat --loglevel=INFO --schedule=/tmp/celerybeat-schedule
+    volumes:
+      - ./app:/app/app
 
 volumes:
   pgdata:
   redisdata:
   media:
+  modelcache:

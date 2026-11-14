@@ -15,7 +15,7 @@ from app.dependencies import ROLE_RANK
 from app.models import (
     AudioFile, Department, Employee, Meeting, MeetingDecision, MeetingParticipant, Project, Task, TranscriptSegment, User,
 )
-from app.models.enums import EmployeeStatus, ProcessingStatus, Role
+from app.models.enums import EmployeeStatus, ProcessingStatus, Role, TaskStatus
 from app.schemas.meeting import MeetingCreate, ParticipantsReplace, ProcessRequest
 from app.schemas.transcript import SpeakerCorrection, SpeakerRead
 from app.services import audio_service
@@ -348,10 +348,15 @@ async def start_processing(
 async def meeting_status(db: AsyncSession, meeting: Meeting) -> dict:
     count = (await db.execute(select(func.count()).select_from(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting.id))).scalar_one()
     has_audio = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one() > 0
+    decisions = (await db.execute(select(func.count()).select_from(MeetingDecision).where(MeetingDecision.meeting_id == meeting.id))).scalar_one()
+    tasks = (await db.execute(select(func.count()).select_from(Task).where(Task.meeting_id == meeting.id, Task.deleted_at.is_(None)))).scalar_one()
+    flagged = (await db.execute(select(func.count()).select_from(Task).where(
+        Task.meeting_id == meeting.id, Task.deleted_at.is_(None), Task.status == TaskStatus.NEEDS_CLARIFICATION))).scalar_one()
     return {
         "meeting_id": meeting.id, "status": meeting.status, "progress_percent": PROGRESS.get(meeting.status, 0),
         "failed_stage": meeting.failed_stage, "failure_reason": meeting.failure_reason, "has_audio": has_audio,
-        "segment_count": count, "processing_started_at": meeting.processing_started_at,
+        "segment_count": count, "decision_count": decisions, "task_count": tasks, "needs_clarification_count": flagged,
+        "processing_started_at": meeting.processing_started_at,
         "processing_completed_at": meeting.processing_completed_at,
     }
 

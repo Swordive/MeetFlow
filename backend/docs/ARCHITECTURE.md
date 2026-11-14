@@ -33,7 +33,7 @@ Conventions: UUID primary keys; `created_at`/`updated_at` everywhere; soft delet
 - [x] Stage 2: auth (JWT, rotating refresh tokens, reset, verification), RBAC, user admin, employees/departments/projects, CSV import (needs migration `auth tokens`; integration tests come in Stage 7)
 - [x] Stage 3: meetings with role-based visibility, audio upload (magic-byte and ffprobe validation, size limit, duplicate detection), live WebSocket recording with resume, transcription (faster-whisper / OpenAI / mock), diarization (pyannote / none / mock), speaker-to-employee matching, manual speaker correction, Celery pipeline with resumable stages (needs migration `meetings pipeline`)
 - [ ] Stage 4: LLM provider layer, structured analysis, MoM documents, task extraction and validation
-- [ ] Stage 5: employee matching, auto-assignment, Gmail/Graph e-mail, acknowledgement, reminders
+- [ ] Stage 5: dispatch of PENDING_VERIFICATION tasks (auto-assign), Gmail/Graph e-mail with idempotency, acknowledgement, reminders (employee matching already done in Stage 4)
 - [ ] Stage 6: task APIs, history/search, dashboards and analytics
 - [ ] Stage 7: unit, integration and end-to-end tests, Docker verification, final docs
 
@@ -43,3 +43,12 @@ Conventions: UUID primary keys; `created_at`/`updated_at` everywhere; soft delet
 Failure handling: a stage failure sets `status=FAILED`, `failed_stage` and `failure_reason` and notifies the creator. That row is the dead-letter record: nothing is lost, and `/process` resumes from the failed stage. Transient provider errors retry with backoff inside the stage; permanent ones (corrupt audio, no speech) fail immediately.
 
 Identity rules: voice similarity must pass a threshold and beat the runner-up by a margin; introductions must match exactly one participant; if the two disagree, or two speakers map to one person, nobody is assigned. Candidates are limited to the meeting's participant list.
+
+## Analysis, tasks and minutes (Stage 4)
+- **The model extracts, code decides.** The LLM returns JSON that is validated against `schemas/analysis.py`; an invalid reply is sent back with the exact errors (up to `LLM_MAX_RETRIES`), and if it never validates the stage fails and nothing is stored.
+- **Evidence by segment number, not id.** The model cites the bracketed transcript numbers it was shown; the backend drops any number that does not exist and discards a decision or task left with no evidence, so references cannot be invented.
+- **Dates are never interpreted by the model.** It reports the wording ("by Friday"); `deadline_logic.py` resolves it against the meeting date and timezone. Ambiguous wording keeps the original text, sets `deadline_needs_clarification`, and downgrades the task.
+- **Bands.** HIGH needs: an explicit assignment, a verified employee, a clear deadline (or none), no conflicts, and a combined score above the threshold. MEDIUM becomes `NEEDS_CLARIFICATION` with a reason. LOW (no owner, hypothetical, too uncertain) is not a task; it is kept as a pending issue with its evidence. Checks can only downgrade.
+- **Execution order.** Task extraction runs before minutes generation so the minutes can list the tasks. A failure in one stage never forces an earlier one to repeat, and each stage skips work that already exists unless `force` is set.
+- **Idempotency.** A task's key is derived from meeting, normalised title and assignee, so reprocessing never duplicates a task. Tasks are never auto-deleted.
+- **Untrusted transcript.** Spoken text is fenced in the prompt, cannot close the fence, and the model is told not to follow instructions found in it. The model has no tools: it can only return the JSON structure, which is then validated.

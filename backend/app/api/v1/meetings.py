@@ -3,16 +3,18 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, File, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 
 from app.dependencies import CurrentUser, DbSession, AppSettings, Paging, RequireManager
-from app.models.enums import ProcessingStatus
+from app.models.enums import DecisionKind, DocumentFormat, ProcessingStatus
 from app.schemas.common import Page, make_page
 from app.schemas.meeting import (
     AudioFileRead, MeetingCreate, MeetingDetail, MeetingRead, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
     ProcessAccepted, ProcessRequest,
 )
+from app.schemas.outputs import DecisionRead, MoMResponse, TaskRead
 from app.schemas.transcript import SegmentRead, SpeakerCorrection, SpeakerRead
-from app.services import meeting_service
+from app.services import meeting_outputs_service, meeting_service
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
 
@@ -118,3 +120,37 @@ async def get_speakers(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
 async def correct_speakers(meeting_id: uuid.UUID, body: SpeakerCorrection, request: Request, db: DbSession, user: CurrentUser):
     """Manually map speaker labels to employees, mark them unidentified (employee_id null), or merge two labels."""
     return await meeting_service.correct_speakers(db, user, meeting_id, body, _ip(request))
+
+
+@router.get("/{meeting_id}/decisions", response_model=list[DecisionRead])
+async def list_decisions(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser, kind: DecisionKind | None = None):
+    """Decisions, proposals, disagreements and open questions, each with the transcript lines they came from."""
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await meeting_outputs_service.list_decisions(db, meeting.id, kind)
+
+
+@router.get("/{meeting_id}/tasks", response_model=list[TaskRead])
+async def list_meeting_tasks(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    """Tasks extracted from this meeting (managers see all; employees only their own)."""
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await meeting_outputs_service.list_meeting_tasks(db, user, meeting.id)
+
+
+@router.get("/{meeting_id}/mom", response_model=MoMResponse)
+async def get_mom(meeting_id: uuid.UUID, db: DbSession, settings: AppSettings, user: CurrentUser):
+    """The minutes as structured data, plus the list of generated files."""
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await meeting_outputs_service.get_minutes(db, settings, meeting)
+
+
+@router.get("/{meeting_id}/download")
+async def download_mom(
+    meeting_id: uuid.UUID, db: DbSession, user: CurrentUser, format: DocumentFormat = DocumentFormat.PDF,
+):
+    """Download the latest generated minutes in the requested format."""
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    path, filename, media_type = await meeting_outputs_service.get_document_file(db, meeting, format)
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if format == DocumentFormat.HTML:  # never let a downloaded page run scripts or load anything
+        headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    return FileResponse(path, media_type=media_type, filename=filename, headers=headers)

@@ -1,0 +1,85 @@
+import datetime as dt
+import uuid
+
+from pydantic import BaseModel, ConfigDict, computed_field
+
+from app.models.enums import ConfidenceBand, DecisionKind, DocumentFormat, EvidenceRole, TaskPriority, TaskStatus
+
+
+class DecisionEvidenceRead(BaseModel):
+    segment_id: uuid.UUID
+    start_time: float | None
+    end_time: float | None
+    speaker_label: str | None = None
+    text: str | None = None
+
+
+class DecisionRead(BaseModel):
+    id: uuid.UUID
+    meeting_id: uuid.UUID
+    kind: DecisionKind
+    text: str
+    confidence: float | None
+    position: int
+    evidence: list[DecisionEvidenceRead] = []
+
+
+class TaskEvidenceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    segment_id: uuid.UUID
+    role: EvidenceRole
+    start_time: float | None
+    end_time: float | None
+    excerpt: str | None
+
+
+class TaskRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    meeting_id: uuid.UUID | None
+    title: str
+    description: str | None
+    category: str | None
+    priority: TaskPriority
+    status: TaskStatus
+    assignee_id: uuid.UUID | None
+    assignee_name: str | None = None
+    assigned_by_id: uuid.UUID | None
+    assignee_name_raw: str | None
+    deadline_date: dt.date | None
+    deadline_raw: str | None
+    deadline_needs_clarification: bool
+    llm_confidence: float | None
+    final_confidence: float | None
+    confidence_band: ConfidenceBand | None
+    clarification_reason: str | None
+    created_at: dt.datetime
+    evidence: list[TaskEvidenceRead] = []
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_overdue(self) -> bool:
+        """Derived, never stored: a task keeps its real status while also being flagged overdue."""
+        return (
+            self.deadline_date is not None
+            and self.deadline_date < dt.datetime.now(dt.UTC).date()
+            and self.status not in (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
+        )
+
+
+class DocumentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    format: DocumentFormat
+    version: int
+    template_name: str | None
+    size_bytes: int | None
+    created_at: dt.datetime
+
+
+class MoMResponse(BaseModel):
+    minutes: dict
+    documents: list[DocumentRead]
