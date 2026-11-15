@@ -1,4 +1,5 @@
 import datetime as dt
+import logging
 import uuid
 
 from sqlalchemy import func, select, update
@@ -21,6 +22,7 @@ from app.utils.security import (
     verify_password,
 )
 
+log = logging.getLogger(__name__)
 INVALID_LOGIN = "Invalid email or password."
 INVALID_TOKEN = "Invalid or expired token."
 
@@ -90,14 +92,21 @@ async def _consume_user_token(db: AsyncSession, raw: str, purpose: TokenPurpose)
     return token.user_id
 
 
+async def _send_mail(settings: Settings, to: str, subject: str, body: str) -> None:
+    """A mail problem must not fail registration or reveal whether an account exists; it is logged instead."""
+    try:
+        await get_mailer(settings).send(to, subject, body)
+    except Exception:
+        log.exception("could not send '%s' e-mail", subject)
+
+
 async def _send_verification(db: AsyncSession, settings: Settings, user: User) -> None:
     raw = await _create_user_token(
         db, user.id, TokenPurpose.EMAIL_VERIFICATION, dt.timedelta(hours=settings.verification_token_expire_hours)
     )
     link = f"{settings.frontend_base_url}/verify-email?token={raw}"
-    await get_mailer(settings).send(
-        user.email, "Verify your email address", f"Welcome to {settings.app_name}.\n\nVerify your email: {link}\n"
-    )
+    await _send_mail(settings, user.email, "Verify your email address",
+                     f"Welcome to {settings.app_name}.\n\nVerify your email: {link}\n")
 
 
 # ---------- flows ----------
@@ -229,9 +238,8 @@ async def forgot_password(db: AsyncSession, settings: Settings, email: str, ip: 
             db, user.id, TokenPurpose.PASSWORD_RESET, dt.timedelta(minutes=settings.password_reset_expire_minutes)
         )
         link = f"{settings.frontend_base_url}/reset-password?token={raw}"
-        await get_mailer(settings).send(
-            user.email,
-            "Reset your password",
+        await _send_mail(
+            settings, user.email, "Reset your password",
             f"Use this link to reset your password (valid {settings.password_reset_expire_minutes} minutes): {link}\n"
             "If you did not request this, ignore this email.\n",
         )

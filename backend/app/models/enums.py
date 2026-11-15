@@ -93,6 +93,7 @@ class EmailStatus(enum.StrEnum):
 
 
 class ReminderStatus(enum.StrEnum):
+    PENDING = "PENDING"
     SENT = "SENT"
     FAILED = "FAILED"
     SKIPPED = "SKIPPED"

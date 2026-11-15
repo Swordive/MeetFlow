@@ -1,6 +1,6 @@
 # Meeting Intelligence: backend
 
-AI-powered meeting-to-task automation. This repository is built in stages; the current state is **Stage 3** (architecture and database, authentication and roles, employees/departments/projects, meetings, audio upload and live recording, transcription, speaker diarization, the background pipeline, and AI analysis with decisions, tasks and Minutes of Meeting).
+AI-powered meeting-to-task automation. This repository is built in stages; the current state is **Stage 3** (architecture and database, authentication and roles, employees/departments/projects, meetings, audio upload and live recording, transcription, speaker diarization, the background pipeline, and AI analysis with decisions, tasks and Minutes of Meeting, e-mailed assignments, task tracking and deadline reminders).
 
 ## Run locally
 ```bash
@@ -60,6 +60,26 @@ With `LLM_PROVIDER=mock` the analysis is canned for the demo meeting. For a real
 **How tasks are decided:** the model extracts; deterministic code decides. Names are matched against the employee directory (exact, normalised, participant list, speaker, project, department; duplicates are never guessed), deadlines are resolved from the spoken wording using the meeting date and timezone, and a configurable confidence band is computed from the model's score combined with identity, clarity and conflict checks. HIGH tasks are created as `PENDING_VERIFICATION`, ready for Stage 5 to email; MEDIUM tasks are created as `NEEDS_CLARIFICATION` with the reason; LOW items are not tasks and appear under pending issues. Reprocessing never duplicates or deletes tasks.
 
 **Organisation templates:** put `<name>.html.j2` and/or `<name>.docx` in a folder, mount it into the containers and set `MOM_TEMPLATE_DIR`; `organisation_settings.mom_template` selects the name. Anything missing falls back to the built-in `default`.
+
+## Stage 5: assignments, tracking and reminders
+**No migration is needed for Stage 5.** Rebuild and restart (the worker now also listens on an `email` queue):
+```bash
+docker compose build
+docker compose up -d
+```
+Mail goes through `MAIL_BACKEND`: `log` (default, nothing is sent; messages appear in `docker compose logs worker`), `gmail` or `microsoft`.
+
+**Flow.** After a meeting is processed, HIGH-confidence tasks are queued automatically and e-mailed to the employee's directory address, then become `ASSIGNED`. Delivery is tracked in `/notifications/email-history`. A failed e-mail never loses or duplicates a task: the same record is retried with growing delays (up to `EMAIL_MAX_ATTEMPTS`), and a safety-net job re-checks every two minutes.
+
+**Task lifecycle.** `PENDING_VERIFICATION` then `ASSIGNED` (when the e-mail is sent), `ACKNOWLEDGED`, `IN_PROGRESS`, `COMPLETED`. Employees acknowledge, start, complete, add progress notes, or flag a task as unclear. Managers also cancel, reopen, edit deadlines, reassign (the new person gets their own e-mail), and resolve flagged tasks (`POST /tasks/{id}/resolve` supplies the missing assignee or deadline and sends it). Overdue is derived from the deadline and never replaces the real status. Every change is in `GET /tasks/{id}/history`.
+
+**Reminders.** Configured per organisation in `PUT /admin/settings` (`reminder_schedule_hours`, default `[-48, -24, 0, 24]`, anchored at 09:00 on the deadline day in the organisation timezone). A reminder is claimed in the database before it is sent, so it can never go out twice. Reminders that were due before a task was assigned, or that were missed by more than `REMINDER_MAX_LAG_HOURS`, are skipped rather than sent late. Overdue reminders can also notify the employee's manager.
+
+**Connecting Gmail or Microsoft (when you want real e-mail).**
+1. Set `TOKEN_ENCRYPTION_KEY` (command in `.env.example`) and `MAIL_BACKEND=gmail` or `microsoft`.
+2. Google: create an OAuth client (type *Web application*) in Google Cloud, enable the Gmail API, add the redirect URI `http://localhost:8001/api/v1/integrations/gmail/callback`, and put the client id/secret in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`. Microsoft: register an app in Microsoft Entra with the redirect URI `.../microsoft/callback`, delegated permissions `Mail.Send` and `User.Read`, and set the `MICROSOFT_*` values (including `MICROSOFT_REDIRECT_URI`).
+3. As an administrator call `POST /admin/integrations/gmail/connect` (or `microsoft`), open the returned URL in a browser, sign in as the account that should send the mail and approve. Tokens are stored encrypted. `GET /admin/integrations` shows the state.
+Until the account is connected, assignment e-mails fail safely and are retried; nothing is lost.
 
 ## Auth model
 - Registration is limited to e-mails already in the employee directory (`REGISTRATION_REQUIRES_DIRECTORY_MATCH`) and always creates an `EMPLOYEE`. Elevated roles are granted by an admin via `PATCH /users/{id}/role` (Administrators can grant Manager/Employee; only a Super Administrator can grant or modify Administrator).

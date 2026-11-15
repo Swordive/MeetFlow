@@ -36,7 +36,11 @@ class Settings(BaseSettings):
     verification_token_expire_hours: int = 48
     password_reset_expire_minutes: int = 60
     auth_rate_limit_per_minute: int = 10
-    mail_backend: str = "log"  # Stage 5 adds gmail / microsoft
+    mail_backend: str = "log"  # log (development: writes mail to the log) | gmail | microsoft
+    email_max_attempts: int = 6  # per assignment e-mail, with growing delays between attempts
+    dispatch_batch_size: int = 50
+    reminder_anchor_hour: int = 9  # reminders are anchored to this local hour of the deadline day
+    reminder_max_lag_hours: float = 12.0  # a reminder this much later than scheduled is skipped, not sent late
 
     # Speech and speaker providers (Stage 3)
     whisper_provider: str = "mock"  # mock | faster_whisper | openai   (mock is refused in production)
@@ -78,6 +82,7 @@ class Settings(BaseSettings):
     microsoft_client_id: str = ""
     microsoft_client_secret: str = ""
     microsoft_tenant_id: str = ""
+    microsoft_redirect_uri: str = ""
     token_encryption_key: str = ""
 
     # Storage

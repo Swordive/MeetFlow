@@ -33,7 +33,7 @@ Conventions: UUID primary keys; `created_at`/`updated_at` everywhere; soft delet
 - [x] Stage 2: auth (JWT, rotating refresh tokens, reset, verification), RBAC, user admin, employees/departments/projects, CSV import (needs migration `auth tokens`; integration tests come in Stage 7)
 - [x] Stage 3: meetings with role-based visibility, audio upload (magic-byte and ffprobe validation, size limit, duplicate detection), live WebSocket recording with resume, transcription (faster-whisper / OpenAI / mock), diarization (pyannote / none / mock), speaker-to-employee matching, manual speaker correction, Celery pipeline with resumable stages (needs migration `meetings pipeline`)
 - [ ] Stage 4: LLM provider layer, structured analysis, MoM documents, task extraction and validation
-- [ ] Stage 5: dispatch of PENDING_VERIFICATION tasks (auto-assign), Gmail/Graph e-mail with idempotency, acknowledgement, reminders (employee matching already done in Stage 4)
+- [x] Stage 5: automatic assignment e-mails (Gmail, Microsoft Graph, log provider) with idempotent delivery and retries, task state machine and task APIs (acknowledge, status, progress, reassign, resolve, history), reminders with configurable schedule, notifications, admin settings, audit log and OAuth connections (no migration needed)
 - [ ] Stage 6: task APIs, history/search, dashboards and analytics
 - [ ] Stage 7: unit, integration and end-to-end tests, Docker verification, final docs
 
@@ -52,3 +52,12 @@ Identity rules: voice similarity must pass a threshold and beat the runner-up by
 - **Execution order.** Task extraction runs before minutes generation so the minutes can list the tasks. A failure in one stage never forces an earlier one to repeat, and each stage skips work that already exists unless `force` is set.
 - **Idempotency.** A task's key is derived from meeting, normalised title and assignee, so reprocessing never duplicates a task. Tasks are never auto-deleted.
 - **Untrusted transcript.** Spoken text is fenced in the prompt, cannot close the fence, and the model is told not to follow instructions found in it. The model has no tools: it can only return the JSON structure, which is then validated.
+
+## Assignments, tracking and reminders (Stage 5)
+- **Never e-mail an invented address.** The recipient is read from the employee directory at send time. If the assignee is inactive or has no address, the task is flagged `NEEDS_CLARIFICATION` instead.
+- **Exactly-once sending.** An `email_logs` row with a unique idempotency key (`task`, `assignee`, `assignment number`) is created before sending and locked while sending. 'Sent' is committed immediately after the provider accepts the message and before the task becomes ASSIGNED, so a crash can only repeat the finishing step, never the e-mail. A failed attempt keeps the task `PENDING_VERIFICATION` and the same row is retried (delays double each time); after the limit the creator is notified.
+- **Safety nets.** Jobs are submitted best-effort; `email.dispatch_pending` (every 2 minutes) finds verified tasks that were never sent and failed deliveries due for retry, so a lost job or a Redis outage only delays delivery.
+- **State machine.** `task_state_logic.py`: assignees may acknowledge, start, complete or dispute; managers may also cancel, reopen and clear flagged tasks; ASSIGNED is entered only by a successful send; OVERDUE is derived from the deadline.
+- **Visibility.** Employees see their own tasks; managers see tasks they created or assigned, their own and their direct reports'; administrators see all. Anything else returns 404, not 403, so existence is not revealed.
+- **Reminders.** `reminder_logs` has a unique (task, slot) key claimed before sending. Changing a deadline clears the task's reminder history so reminders follow the new date.
+- **OAuth.** Tokens are encrypted with `TOKEN_ENCRYPTION_KEY` (Fernet), refreshed under a row lock, and a revoked authorisation deactivates the connection. The OAuth callback is authorised by a 10-minute signed `state` issued to a logged-in administrator.

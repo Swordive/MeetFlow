@@ -32,6 +32,7 @@ from app.services.mom_service import UNOWNED_PREFIX, build_context
 from app.services.notification_service import notify
 from app.services.org_settings_service import OrgConfig, get_org_config
 from app.services.pipeline_context import PipelineContext
+from app.services.queueing import enqueue
 from app.services.task_validation_logic import (
     HIGH, LOW, MEDIUM, ActionInput, Thresholds, already_covered, classify, resolve_duplicates_and_conflicts,
 )
@@ -143,6 +144,7 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
                                                           MeetingParticipant.employee_id.is_not(None)))).scalars().all()}
         project_ids = {str(i) for i in (await db.execute(
             select(ProjectMember.employee_id).where(ProjectMember.project_id == meeting.project_id))).scalars().all()} if meeting.project_id else set()
+        names_by_id = {e.id: e.full_name for e in directory}
         thresholds = Thresholds(org.high_threshold, org.medium_threshold)
         base_ctx = dict(participant_ids=participant_ids, project_member_ids=project_ids,
                         department_id=str(meeting.department_id) if meeting.department_id else None)
@@ -167,6 +169,7 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
         covered_segments = set((await db.execute(
             select(DecisionEvidence.segment_id).join(MeetingDecision, MeetingDecision.id == DecisionEvidence.decision_id)
             .where(MeetingDecision.meeting_id == meeting.id, MeetingDecision.kind == DecisionKind.UNRESOLVED))).scalars().all())
+        new_tasks: list[Task] = []
         counts = {"created": 0, "skipped_existing": 0, "high": 0, "medium": 0, "low": 0,
                   "duplicates": len(validated) - len(kept)}
         pos = 1000
@@ -210,10 +213,11 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
             )
             db.add(task)
             await db.flush()
+            new_tasks.append(task)
             for n, s in enumerate(ev):
                 role = EvidenceRole.ASSIGNMENT if n == 0 else (
                     EvidenceRole.ACCEPTANCE if matched_id and str(s.employee_id) == matched_id else EvidenceRole.CONTEXT)
-                who = s.speaker_label or "Speaker"
+                who = names_by_id.get(str(s.employee_id)) or s.speaker_label or "Speaker"
                 db.add(TaskEvidence(task_id=task.id, segment_id=s.id, role=role, start_time=s.start_time, end_time=s.end_time,
                                     excerpt=f"{who}: {(s.corrected_text if s.corrected_text is not None else s.original_text)[:500]}"))
             db.add(TaskUpdate(task_id=task.id, update_type=TaskUpdateType.STATUS_CHANGE, to_status=status,
@@ -226,6 +230,11 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
         await audit(db, "meeting.tasks_extracted", entity_type="meeting", entity_id=meeting.id, details=counts)
         await db.commit()
         log.info("task extraction finished: %s", counts, extra={"meeting_id": str(meeting.id)})
+        new_high_ids = [t.id for t in new_tasks if t.status == TaskStatus.PENDING_VERIFICATION]
+
+    # Hand verified tasks to the mail queue. Best effort: the periodic sweep finds anything this misses.
+    for tid in new_high_ids:
+        await enqueue("email.dispatch_task", str(tid), True, queue="email")
 
 
 # ---------- GENERATING_MOM ----------

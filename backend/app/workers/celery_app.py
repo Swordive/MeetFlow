@@ -9,7 +9,7 @@ celery_app = Celery(
     "meeting_intelligence",
     broker=settings.broker_url,
     backend=settings.result_backend,
-    include=["app.workers.meeting_tasks"],  # Stage 5 adds email_tasks, reminder_tasks
+    include=["app.workers.meeting_tasks", "app.workers.email_tasks", "app.workers.reminder_tasks"],
 )
 
 celery_app.conf.update(
@@ -24,10 +24,12 @@ celery_app.conf.update(
     task_time_limit=60 * 60,
     task_soft_time_limit=55 * 60,
     task_default_queue="default",
-    task_routes={"meeting.*": {"queue": "pipeline"}},  # long jobs get their own queue
+    task_routes={"meeting.*": {"queue": "pipeline"}, "email.*": {"queue": "email"}},  # long jobs and mail get their own queues
     beat_schedule={
         "abandon-stale-live-sessions": {"task": "live.cleanup_stale", "schedule": crontab(minute=15)},
-    },  # Stage 5 adds the reminder scan
+        "send-pending-assignments": {"task": "email.dispatch_pending", "schedule": 120.0, "options": {"queue": "email"}},
+        "scan-deadline-reminders": {"task": "reminder.scan", "schedule": 300.0},
+    },
 )
 
 

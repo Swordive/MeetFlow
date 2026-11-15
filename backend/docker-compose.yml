@@ -58,11 +58,11 @@ services:
 
   worker:
     <<: *app
-    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=2 -Q default,pipeline
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=2 -Q default,pipeline,email
     volumes:
       - media:/app/storage
       - modelcache:/home/appuser/.cache   # downloaded Whisper/pyannote models survive restarts
-      - ./app:/app/app
+      - ./app:/app/app   # the worker runs your current code (restart it after edits)
 
   scheduler:
     <<: *app

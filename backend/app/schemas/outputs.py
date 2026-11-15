@@ -55,7 +55,13 @@ class TaskRead(BaseModel):
     final_confidence: float | None
     confidence_band: ConfidenceBand | None
     clarification_reason: str | None
+    project_id: uuid.UUID | None = None
+    acknowledged_at: dt.datetime | None = None
+    started_at: dt.datetime | None = None
+    completed_at: dt.datetime | None = None
+    cancelled_at: dt.datetime | None = None
     created_at: dt.datetime
+    updated_at: dt.datetime | None = None
     evidence: list[TaskEvidenceRead] = []
 
     @computed_field  # type: ignore[prop-decorator]

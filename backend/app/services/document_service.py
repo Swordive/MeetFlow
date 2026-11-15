@@ -28,7 +28,12 @@ def _loaders(custom_dir: Path | None) -> ChoiceLoader:
     return ChoiceLoader([FileSystemLoader(d) for d in dirs] + [FileSystemLoader(str(BUILTIN_DIR))])
 
 
+def _safe_template_name(name: str) -> str:
+    return name if re.fullmatch(r"[A-Za-z0-9_-]{1,50}", name or "") else "default"
+
+
 def render_html(ctx: MoMContext, template_name: str = "default", custom_dir: Path | None = None) -> bytes:
+    template_name = _safe_template_name(template_name)
     env = Environment(loader=_loaders(custom_dir), autoescape=True)
     try:
         template = env.get_template(f"{template_name}.html.j2")
@@ -40,6 +45,7 @@ def render_html(ctx: MoMContext, template_name: str = "default", custom_dir: Pat
 def render_docx(ctx: MoMContext, template_name: str = "default", custom_dir: Path | None = None) -> bytes:
     from docx import Document
 
+    template_name = _safe_template_name(template_name)
     base = Path(custom_dir) / f"{template_name}.docx" if custom_dir else None
     doc = Document(str(base)) if base and base.is_file() else Document()
 

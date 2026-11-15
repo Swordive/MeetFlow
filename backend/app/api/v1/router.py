@@ -1,6 +1,8 @@
 from fastapi import APIRouter
 
-from app.api.v1 import auth, decisions, departments, employees, health, live, meetings, projects, users
+from app.api.v1 import (
+    admin, auth, decisions, departments, employees, health, integrations, live, meetings, notifications, projects, tasks, users,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -12,4 +14,8 @@ api_router.include_router(projects.router)
 api_router.include_router(meetings.router)
 api_router.include_router(live.router)
 api_router.include_router(decisions.router)
-# Stage 5+: task management, email, reminders; Stage 6: dashboard, admin
+api_router.include_router(tasks.router)
+api_router.include_router(notifications.router)
+api_router.include_router(admin.router)
+api_router.include_router(integrations.router)
+# Stage 6: dashboard and analytics, history search
