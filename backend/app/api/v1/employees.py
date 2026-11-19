@@ -1,14 +1,18 @@
+import datetime as dt
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, File, Query, Request, UploadFile, status
+from sqlalchemy import select
 
 from app.dependencies import CurrentUser, DbSession, Paging, RequireAdmin, RequireManager
+from app.models import Employee, SpeakerProfile
 from app.models.enums import EmployeeStatus
 from app.schemas.common import Page, make_page
-from app.schemas.employee import EmployeeCreate, EmployeeRead, EmployeeUpdate, ImportResult
+from app.schemas.employee import EmployeeCreate, EmployeeRead, EmployeeUpdate, ImportResult, VoiceProfileConsentRead
 from app.schemas.org import ProjectRead
 from app.services import employee_import, employee_service
+from app.services.audit_service import audit
 from app.services.errors import ServiceError
 
 router = APIRouter(prefix="/employees", tags=["employees"])
@@ -51,6 +55,64 @@ async def import_csv(
     if len(content) > employee_import.MAX_BYTES:
         raise ServiceError(413, "CSV file is too large (max 2 MB).")
     return await employee_import.import_employees(db, actor, content, dry_run, _ip(request))
+
+
+
+
+@router.post("/me/voice-profile/consent", response_model=VoiceProfileConsentRead)
+async def grant_voice_profile_consent(request: Request, db: DbSession, actor: CurrentUser):
+    """Opt in to storing a voice embedding for speaker matching in later meetings.
+
+    Enrolment occurs only after a later meeting contains a clear self-introduction that is
+    matched to this employee. Consent can be revoked at any time with DELETE /me/voice-profile.
+    """
+    if actor.employee_id is None:
+        raise ServiceError(400, "Your account is not linked to an employee directory record.")
+    # Lock the employee row so concurrent first-time consent requests cannot race to
+    # insert the unique one-to-one SpeakerProfile row.
+    employee = (await db.execute(
+        select(Employee).where(Employee.id == actor.employee_id).with_for_update()
+    )).scalar_one_or_none()
+    if employee is None or employee.deleted_at is not None:
+        raise ServiceError(404, "Employee directory record not found.")
+    profile = (await db.execute(
+        select(SpeakerProfile).where(SpeakerProfile.employee_id == employee.id).with_for_update()
+    )).scalar_one_or_none()
+    if profile is None:
+        profile = SpeakerProfile(employee_id=employee.id)
+        db.add(profile)
+    profile.consent_given = True
+    profile.consent_at = dt.datetime.now(dt.UTC)
+    await db.flush()
+    await audit(db, "speaker_profile.consent_granted", actor_id=actor.id, entity_type="speaker_profile",
+                entity_id=profile.id, ip=_ip(request), details={"employee_id": str(employee.id)})
+    await db.commit()
+    return VoiceProfileConsentRead(
+        consent_given=True, consent_at=profile.consent_at, enrolled=bool(profile.embedding),
+        message="Consent saved. A voice profile will be enrolled only after a clear self-introduction in a meeting.",
+    )
+
+
+@router.delete("/me/voice-profile", response_model=VoiceProfileConsentRead)
+async def revoke_voice_profile_consent(request: Request, db: DbSession, actor: CurrentUser):
+    """Revoke voice-profile consent and immediately delete the stored embedding."""
+    if actor.employee_id is None:
+        raise ServiceError(400, "Your account is not linked to an employee directory record.")
+    profile = (await db.execute(
+        select(SpeakerProfile).where(SpeakerProfile.employee_id == actor.employee_id).with_for_update()
+    )).scalar_one_or_none()
+    if profile is not None:
+        profile.consent_given = False
+        profile.consent_at = None
+        profile.embedding = None
+        profile.embedding_model = None
+        await audit(db, "speaker_profile.consent_revoked", actor_id=actor.id, entity_type="speaker_profile",
+                    entity_id=profile.id, ip=_ip(request), details={"embedding_deleted": True})
+        await db.commit()
+    return VoiceProfileConsentRead(
+        consent_given=False, consent_at=None, enrolled=False,
+        message="Consent revoked. Any stored voice embedding has been deleted.",
+    )
 
 
 @router.get("/{employee_id}", response_model=EmployeeRead, dependencies=[RequireManager])

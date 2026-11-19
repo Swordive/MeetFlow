@@ -8,13 +8,14 @@ from fastapi.responses import FileResponse
 from app.dependencies import CurrentUser, DbSession, AppSettings, Paging, RequireManager
 from app.models.enums import DecisionKind, DocumentFormat, ProcessingStatus
 from app.schemas.common import Page, make_page
+from app.schemas.analysis_feedback import AnalysisFeedbackCreate, AnalysisFeedbackRead
 from app.schemas.meeting import (
     AudioFileRead, MeetingCreate, MeetingDetail, MeetingRead, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
     ProcessAccepted, ProcessRequest,
 )
 from app.schemas.outputs import DecisionRead, MoMResponse, TaskRead
 from app.schemas.transcript import SegmentRead, SpeakerCorrection, SpeakerRead
-from app.services import meeting_outputs_service, meeting_service
+from app.services import analysis_feedback_service, meeting_outputs_service, meeting_service
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
 
@@ -92,6 +93,14 @@ async def process_meeting(
 async def get_status(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
     meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
     return await meeting_service.meeting_status(db, meeting)
+
+
+@router.post("/{meeting_id}/analysis-feedback", response_model=AnalysisFeedbackRead)
+async def submit_analysis_feedback(
+    meeting_id: uuid.UUID, body: AnalysisFeedbackCreate, request: Request, db: DbSession, user: CurrentUser,
+):
+    """Report an AI-generated task or decision as wrong, or submit its corrected value."""
+    return await analysis_feedback_service.submit_feedback(db, user, meeting_id, body, _ip(request))
 
 
 @router.get("/{meeting_id}/transcript", response_model=Page[SegmentRead])

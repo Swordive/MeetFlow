@@ -6,8 +6,9 @@ from fastapi import APIRouter, Query, Request, status
 
 from app.dependencies import AppSettings, CurrentUser, DbSession, Paging, RequireAdmin
 from app.schemas.admin import AuditLogRead, ConnectResponse, IntegrationStatus, SettingsRead, SettingsUpdate
+from app.schemas.analysis_feedback import AnalysisFeedbackSummary
 from app.schemas.common import Page, make_page
-from app.services import admin_service
+from app.services import admin_service, analysis_feedback_service
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[RequireAdmin])
 
@@ -25,6 +26,12 @@ async def get_settings(db: DbSession, settings: AppSettings):
 async def put_settings(body: SettingsUpdate, request: Request, db: DbSession, settings: AppSettings, user: CurrentUser):
     """Only the fields you send are changed: confidence thresholds, auto-assignment, reminder schedule, minutes formats..."""
     return await admin_service.update_settings(db, settings, user, body, _ip(request))
+
+
+@router.get("/analysis-feedback/summary", response_model=AnalysisFeedbackSummary)
+async def analysis_feedback_summary(db: DbSession):
+    """Counts user-reported wrong items and corrections for live-use accuracy review."""
+    return await analysis_feedback_service.summary(db)
 
 
 @router.get("/audit-logs", response_model=Page[AuditLogRead])

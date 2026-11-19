@@ -30,7 +30,8 @@ async def read_settings(db: AsyncSession, settings: Settings) -> SettingsRead:
         organisation_name=org.organisation_name, timezone=org.timezone, auto_assign_enabled=org.auto_assign_enabled,
         high_confidence_threshold=org.high_threshold, medium_confidence_threshold=org.medium_threshold,
         reminder_schedule_hours=org.reminder_schedule_hours, notify_managers_on_overdue=org.notify_managers_on_overdue,
-        mom_formats=org.mom_formats, mom_template=org.mom_template, data_retention_days=row.data_retention_days if row else None)
+        mom_formats=org.mom_formats, mom_template=org.mom_template, data_retention_days=row.data_retention_days if row else None,
+        company_vocabulary=org.company_vocabulary)
 
 
 async def update_settings(db: AsyncSession, settings: Settings, user: User, data: SettingsUpdate, ip: str | None) -> SettingsRead:

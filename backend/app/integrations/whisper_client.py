@@ -31,7 +31,15 @@ class RawSegment:
 class Transcriber(Protocol):
     max_file_bytes: int | None  # None = no limit; otherwise the caller chunks the audio
 
-    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]: ...
+    def transcribe(self, wav_path: Path, language: str | None, initial_prompt: str | None = None) -> list[RawSegment]: ...
+
+
+def build_speech_prompt(company_vocabulary: list[str] | None = None) -> str:
+    """Prompt ASR to preserve Hindi-English code-switching and organisation terminology."""
+    base = "Hindi-English mixed speech. Preserve both languages, names, acronyms and technical terms; do not translate."
+    terms = [" ".join(str(term).split()) for term in (company_vocabulary or []) if str(term).strip()]
+    suffix = " Company terms: " + ", ".join(terms[:35]) if terms else ""
+    return (base + suffix)[:900]
 
 
 def _confidence_from_logprob(avg_logprob: float | None) -> float | None:
@@ -57,7 +65,7 @@ class MockTranscriber:
         (46.5, 52.0, "Fine, let's decide: testing begins after hardware delivery."),
     ]
 
-    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]:
+    def transcribe(self, wav_path: Path, language: str | None, initial_prompt: str | None = None) -> list[RawSegment]:
         log.warning("MOCK transcription in use: the output is a canned script, not your audio.")
         return [RawSegment(s, e, t, 0.95, "en") for s, e, t in self.SCRIPT]
 
@@ -85,9 +93,10 @@ class FasterWhisperTranscriber:
             )
         return FasterWhisperTranscriber._model
 
-    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]:
+    def transcribe(self, wav_path: Path, language: str | None, initial_prompt: str | None = None) -> list[RawSegment]:
         model = self._load()
-        segments, info = model.transcribe(str(wav_path), language=language or None, vad_filter=True)
+        segments, info = model.transcribe(str(wav_path), language=language or None, vad_filter=True,
+                                          initial_prompt=initial_prompt or None)
         out = []
         for seg in segments:  # generator: decoding happens here
             text = seg.text.strip()
@@ -108,10 +117,12 @@ class OpenAITranscriber:
         self.settings = settings
         self.url = (settings.openai_base_url.rstrip("/") or "https://api.openai.com/v1") + "/audio/transcriptions"
 
-    def transcribe(self, wav_path: Path, language: str | None) -> list[RawSegment]:
+    def transcribe(self, wav_path: Path, language: str | None, initial_prompt: str | None = None) -> list[RawSegment]:
         data = {"model": self.settings.openai_transcription_model, "response_format": "verbose_json"}
         if language:
             data["language"] = language
+        if initial_prompt:
+            data["prompt"] = initial_prompt[:900]
         try:
             with open(wav_path, "rb") as fh, httpx.Client(timeout=httpx.Timeout(600.0)) as client:
                 resp = client.post(

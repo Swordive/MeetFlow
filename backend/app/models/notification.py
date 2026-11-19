@@ -38,6 +38,7 @@ class EmailLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     provider_message_id: Mapped[str | None] = mapped_column(String(255))
     status: Mapped[EmailStatus] = mapped_column(pg_enum(EmailStatus), default=EmailStatus.PENDING, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+    manual_approved: Mapped[bool] = mapped_column(default=False, server_default="false")
     error: Mapped[str | None] = mapped_column(Text)
     sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
 

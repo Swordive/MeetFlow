@@ -20,6 +20,7 @@ from app.integrations.llm_client import LLMError
 from app.integrations.pyannote_client import get_diarizer
 from app.integrations.whisper_client import (
     RawSegment,
+    build_speech_prompt,
     TranscriptionError,
     TransientProviderError,
     get_transcriber,
@@ -42,6 +43,7 @@ from app.services.document_service import DocumentError
 from app.services.meeting_analysis_service import AnalysisFailed
 from app.services.notification_service import notify
 from app.services.pipeline_context import PipelineContext
+from app.services.org_settings_service import get_org_config
 from app.services.speaker_logic import Person, Turn, assign_labels, resolve_speakers
 from app.utils.storage import get_storage
 
@@ -120,13 +122,15 @@ async def prepare_audio(ctx: PipelineContext) -> None:
 
 
 # ---------- transcription ----------
-def _transcribe_chunked(transcriber, wav: Path, language: str | None, work_dir: Path) -> list[RawSegment]:
+def _transcribe_chunked(
+    transcriber, wav: Path, language: str | None, work_dir: Path, initial_prompt: str | None = None,
+) -> list[RawSegment]:
     limit = getattr(transcriber, "max_file_bytes", None)
     if not limit or wav.stat().st_size <= limit:
-        return transcriber.transcribe(wav, language)
+        return transcriber.transcribe(wav, language, initial_prompt)
     out: list[RawSegment] = []
     for chunk, offset in audio_service.split_wav(wav, work_dir, chunk_seconds=600):
-        for seg in transcriber.transcribe(chunk, language):
+        for seg in transcriber.transcribe(chunk, language, initial_prompt):
             out.append(RawSegment(seg.start + offset, seg.end + offset, seg.text, seg.confidence, seg.language))
     return out
 
@@ -150,11 +154,13 @@ async def stage_transcribe(ctx: PipelineContext) -> None:
             raise TranscriptionError(
                 "Cannot re-transcribe: decisions or tasks already reference this transcript."
             )
+        org = await get_org_config(db, ctx.settings)
 
     transcriber = get_transcriber(ctx.settings)
     language = ctx.settings.whisper_language or None
+    initial_prompt = build_speech_prompt(org.company_vocabulary)
     work_dir = get_storage().path_for(f"tmp/{ctx.meeting_id}/chunks")
-    segments = await _with_retries(_transcribe_chunked, transcriber, ctx.wav_path, language, work_dir)
+    segments = await _with_retries(_transcribe_chunked, transcriber, ctx.wav_path, language, work_dir, initial_prompt)
     segments = [s for s in segments if s.text.strip()]
     if not segments:
         raise TranscriptionError("No speech was detected in the recording.")
@@ -205,17 +211,29 @@ async def stage_diarize(ctx: PipelineContext) -> None:
             select(Employee).join(MeetingParticipant, MeetingParticipant.employee_id == Employee.id)
             .where(MeetingParticipant.meeting_id == ctx.meeting_id, Employee.deleted_at.is_(None)))).scalars().all()
         roster = [Person(str(e.id), e.full_name) for e in rows]
-        profiles = {
-            str(p.employee_id): p.embedding
-            for p in (await db.execute(
-                select(SpeakerProfile).where(
-                    SpeakerProfile.employee_id.in_([e.id for e in rows]),
-                    SpeakerProfile.consent_given.is_(True), SpeakerProfile.embedding.is_not(None)))).scalars().all()
-        }
+        consented_profiles = (await db.execute(
+            select(SpeakerProfile).where(
+                SpeakerProfile.employee_id.in_([e.id for e in rows]),
+                SpeakerProfile.consent_given.is_(True)
+            ).with_for_update())).scalars().all() if rows else []
+        profile_by_employee = {str(p.employee_id): p for p in consented_profiles}
+        profiles = {employee_id: profile.embedding for employee_id, profile in profile_by_employee.items()
+                    if profile.embedding is not None}
         resolutions = resolve_speakers(
             sorted(texts), texts, result.embeddings, roster, profiles,
             ctx.settings.speaker_voice_threshold, ctx.settings.speaker_voice_margin,
         )
+        # Consent is required before enrolment. A speaker is enrolled only when the transcript
+        # contains a clear self-introduction and the deterministic resolver links that voice to
+        # the same directory employee; no embedding is saved on a voice-only guess.
+        for label, resolution in resolutions.items():
+            employee_key = resolution.employee_id
+            profile = profile_by_employee.get(employee_key or "")
+            embedding = result.embeddings.get(label)
+            if (profile is not None and not profile.embedding and embedding
+                    and resolution.method in {"introduction", "voice+introduction"}):
+                profile.embedding = [float(value) for value in embedding]
+                profile.embedding_model = ctx.settings.pyannote_model
         for seg in segments:
             r = resolutions.get(seg.speaker_label) if seg.speaker_label else None
             seg.employee_id = uuid.UUID(r.employee_id) if r and r.employee_id else None

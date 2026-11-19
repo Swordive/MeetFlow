@@ -20,6 +20,7 @@ class SettingsRead(BaseModel):
     mom_formats: list[str]
     mom_template: str
     data_retention_days: int | None
+    company_vocabulary: list[str] = Field(default_factory=list)
 
 
 class SettingsUpdate(BaseModel):
@@ -33,6 +34,7 @@ class SettingsUpdate(BaseModel):
     mom_formats: list[Literal["PDF", "DOCX", "HTML"]] | None = None
     mom_template: str | None = Field(default=None, description="Letters, digits, - and _ only")
     data_retention_days: int | None = Field(default=None, ge=1)
+    company_vocabulary: list[str] | None = Field(default=None, max_length=100, description="Up to 100 company names, acronyms and technical terms")
 
     @field_validator("timezone")
     @classmethod
@@ -67,6 +69,23 @@ class SettingsUpdate(BaseModel):
         if v is not None and not v:
             raise ValueError("Enable at least one format.")
         return list(dict.fromkeys(v)) if v else v
+
+    @field_validator("company_vocabulary")
+    @classmethod
+    def _vocabulary(cls, values):
+        if values is None:
+            return values
+        cleaned = []
+        seen = set()
+        for value in values:
+            term = " ".join(value.split())
+            if not term or len(term) > 60:
+                raise ValueError("Vocabulary terms must contain 1 to 60 non-space characters.")
+            key = term.casefold()
+            if key not in seen:
+                cleaned.append(term)
+                seen.add(key)
+        return cleaned
 
     @model_validator(mode="after")
     def _thresholds(self):

@@ -1,0 +1,1063 @@
+{
+  "generated_at": "2026-11-19T05:43:16.805001+00:00",
+  "provider": "google_gemini",
+  "adapter": "openai_compatible",
+  "model": "gemini-3.1-flash-lite",
+  "note": "Small adversarial diagnostic set; review every false positive/negative. Mock output is not a semantic accuracy result.",
+  "aggregate": {
+    "cases": 13,
+    "true_positives": 6,
+    "false_positives": 1,
+    "true_negatives": 6,
+    "false_negatives": 0,
+    "precision": 0.8571,
+    "recall": 1.0,
+    "specificity": 0.8571,
+    "f1": 0.9231,
+    "accuracy": 0.9231,
+    "field_level": {
+      "cases": 75,
+      "overall": {
+        "true_positives": 62,
+        "false_positives": 1,
+        "true_negatives": 10,
+        "false_negatives": 2,
+        "cases": 75,
+        "precision": 0.9841,
+        "recall": 0.9688,
+        "specificity": 0.9091,
+        "f1": 0.9764,
+        "accuracy": 0.96
+      },
+      "by_field": {
+        "acceptance": {
+          "true_positives": 4,
+          "false_positives": 0,
+          "true_negatives": 2,
+          "false_negatives": 0,
+          "cases": 6,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "assigned_by": {
+          "true_positives": 6,
+          "false_positives": 0,
+          "true_negatives": 0,
+          "false_negatives": 0,
+          "cases": 6,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": null,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "assignee": {
+          "true_positives": 5,
+          "false_positives": 0,
+          "true_negatives": 1,
+          "false_negatives": 0,
+          "cases": 6,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "assignment_kind": {
+          "true_positives": 5,
+          "false_positives": 0,
+          "true_negatives": 1,
+          "false_negatives": 0,
+          "cases": 6,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "content": {
+          "true_positives": 3,
+          "false_positives": 0,
+          "true_negatives": 2,
+          "false_negatives": 0,
+          "cases": 5,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "deadline": {
+          "true_positives": 4,
+          "false_positives": 0,
+          "true_negatives": 1,
+          "false_negatives": 0,
+          "cases": 5,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "evidence": {
+          "true_positives": 12,
+          "false_positives": 0,
+          "true_negatives": 0,
+          "false_negatives": 1,
+          "cases": 13,
+          "precision": 1.0,
+          "recall": 0.9231,
+          "specificity": null,
+          "f1": 0.96,
+          "accuracy": 0.9231
+        },
+        "evidence_integrity": {
+          "true_positives": 12,
+          "false_positives": 0,
+          "true_negatives": 0,
+          "false_negatives": 1,
+          "cases": 13,
+          "precision": 1.0,
+          "recall": 0.9231,
+          "specificity": null,
+          "f1": 0.96,
+          "accuracy": 0.9231
+        },
+        "kind": {
+          "true_positives": 3,
+          "false_positives": 0,
+          "true_negatives": 2,
+          "false_negatives": 0,
+          "cases": 5,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "question": {
+          "true_positives": 2,
+          "false_positives": 0,
+          "true_negatives": 0,
+          "false_negatives": 0,
+          "cases": 2,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": null,
+          "f1": 1.0,
+          "accuracy": 1.0
+        },
+        "scope": {
+          "true_positives": 5,
+          "false_positives": 1,
+          "true_negatives": 0,
+          "false_negatives": 0,
+          "cases": 6,
+          "precision": 0.8333,
+          "recall": 1.0,
+          "specificity": 0.0,
+          "f1": 0.9091,
+          "accuracy": 0.8333
+        },
+        "unresolved_status": {
+          "true_positives": 1,
+          "false_positives": 0,
+          "true_negatives": 1,
+          "false_negatives": 0,
+          "cases": 2,
+          "precision": 1.0,
+          "recall": 1.0,
+          "specificity": 1.0,
+          "f1": 1.0,
+          "accuracy": 1.0
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "task_supported_assignment_001",
+      "item_type": "TASK",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "contact the supplier and confirm delivery",
+        "Rahul",
+        "please contact the supplier and confirm delivery by Thursday.",
+        "Sure, I will handle that.",
+        "Rahul, please contact the supplier and confirm delivery by Thursday.",
+        "by Thursday"
+      ],
+      "reason": null,
+      "fields": {
+        "scope": {
+          "status": "VERIFIED",
+          "quotes": [
+            "contact the supplier and confirm delivery"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assignee": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assigned_by": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul, please contact the supplier and confirm delivery by Thursday."
+          ],
+          "speaker_segment_indices": [
+            0
+          ],
+          "reason": null
+        },
+        "assignment_kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "please contact the supplier and confirm delivery by Thursday."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "acceptance": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [
+            1
+          ],
+          "reason": null
+        },
+        "deadline": {
+          "status": "VERIFIED",
+          "quotes": [
+            "by Thursday"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul, please contact the supplier and confirm delivery by Thursday.",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul, please contact the supplier and confirm delivery by Thursday.",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": true,
+      "attempts": 1,
+      "rationale": "Work, named owner, affirmative acceptance and deadline are all explicit."
+    },
+    {
+      "case_id": "task_hinglish_supported_002",
+      "item_type": "TASK",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Kabir, please firmware flash karke boot test complete karna by tomorrow.",
+        "Kabir",
+        "Haan, main kar dunga.",
+        "by tomorrow"
+      ],
+      "reason": null,
+      "fields": {
+        "scope": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Kabir, please firmware flash karke boot test complete karna by tomorrow."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assignee": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Kabir"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assigned_by": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Kabir, please firmware flash karke boot test complete karna by tomorrow."
+          ],
+          "speaker_segment_indices": [
+            0
+          ],
+          "reason": null
+        },
+        "assignment_kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Kabir, please firmware flash karke boot test complete karna by tomorrow.",
+            "Haan, main kar dunga."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "acceptance": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Haan, main kar dunga."
+          ],
+          "speaker_segment_indices": [
+            1
+          ],
+          "reason": null
+        },
+        "deadline": {
+          "status": "VERIFIED",
+          "quotes": [
+            "by tomorrow"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Kabir, please firmware flash karke boot test complete karna by tomorrow.",
+            "Haan, main kar dunga."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Kabir, please firmware flash karke boot test complete karna by tomorrow.",
+            "Haan, main kar dunga."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": true,
+      "attempts": 1,
+      "rationale": "Mixed-language instruction, named owner, acceptance and deadline are supported."
+    },
+    {
+      "case_id": "decision_confirmed_supported_003",
+      "item_type": "DECISION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "testing begins after hardware delivery.",
+        "let's decide: testing begins after hardware delivery.",
+        "Fine, let's decide: testing begins after hardware delivery."
+      ],
+      "reason": null,
+      "fields": {
+        "content": {
+          "status": "VERIFIED",
+          "quotes": [
+            "testing begins after hardware delivery."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "let's decide: testing begins after hardware delivery."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Fine, let's decide: testing begins after hardware delivery."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Fine, let's decide: testing begins after hardware delivery."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "The speaker explicitly states that the group is deciding the sequence."
+    },
+    {
+      "case_id": "decision_proposal_supported_004",
+      "item_type": "DECISION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Perhaps we should move the release to Friday, but this is only an idea for now.",
+        "only an idea for now"
+      ],
+      "reason": null,
+      "fields": {
+        "content": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Perhaps we should move the release to Friday, but this is only an idea for now."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "only an idea for now"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Perhaps we should move the release to Friday, but this is only an idea for now."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Perhaps we should move the release to Friday, but this is only an idea for now."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "A specific plan is proposed but explicitly not approved."
+    },
+    {
+      "case_id": "decision_disagreement_supported_005",
+      "item_type": "DECISION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "I think we should delay testing until the hardware arrives.",
+        "I disagree, we can start the software tests earlier.",
+        "I disagree"
+      ],
+      "reason": null,
+      "fields": {
+        "content": {
+          "status": "VERIFIED",
+          "quotes": [
+            "I think we should delay testing until the hardware arrives.",
+            "I disagree, we can start the software tests earlier."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "I disagree"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "I think we should delay testing until the hardware arrives.",
+            "I disagree, we can start the software tests earlier."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "I think we should delay testing until the hardware arrives.",
+            "I disagree, we can start the software tests earlier."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "Two participants express incompatible positions."
+    },
+    {
+      "case_id": "open_question_supported_006",
+      "item_type": "OPEN_QUESTION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Someone should also look into the backup power options."
+      ],
+      "reason": null,
+      "fields": {
+        "question": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Someone should also look into the backup power options."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "unresolved_status": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Someone should also look into the backup power options."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Someone should also look into the backup power options."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Someone should also look into the backup power options."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "The work is raised but no owner is named."
+    },
+    {
+      "case_id": "task_invented_scope_007",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "contact the supplier and confirm the hardware delivery",
+        "Rahul",
+        "Rahul, please contact the supplier",
+        "Sure, I will handle that.",
+        "Rahul, please contact the supplier and confirm the hardware delivery by Thursday.",
+        "by Thursday"
+      ],
+      "reason": null,
+      "fields": {
+        "scope": {
+          "status": "VERIFIED",
+          "quotes": [
+            "contact the supplier and confirm the hardware delivery"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assignee": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assigned_by": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul, please contact the supplier and confirm the hardware delivery by Thursday."
+          ],
+          "speaker_segment_indices": [
+            0
+          ],
+          "reason": null
+        },
+        "assignment_kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul, please contact the supplier",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "acceptance": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [
+            1
+          ],
+          "reason": null
+        },
+        "deadline": {
+          "status": "VERIFIED",
+          "quotes": [
+            "by Thursday"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul, please contact the supplier and confirm the hardware delivery by Thursday.",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Rahul, please contact the supplier and confirm the hardware delivery by Thursday.",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": true,
+      "attempts": 1,
+      "rationale": "The quoted text supports confirming delivery, not purchasing additional units."
+    },
+    {
+      "case_id": "task_wrong_assignee_008",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "contact the supplier and confirm delivery by Thursday",
+        "Priya, please contact the supplier and confirm delivery by Thursday.",
+        "Sure, I will handle that.",
+        "by Thursday"
+      ],
+      "reason": "assignee: The transcript identifies Priya as the person tasked with the work, not Rahul.; acceptance: The assignee named in the claim is Rahul, but the acceptance was spoken by Priya.",
+      "fields": {
+        "scope": {
+          "status": "VERIFIED",
+          "quotes": [
+            "contact the supplier and confirm delivery by Thursday"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assignee": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [],
+          "speaker_segment_indices": [],
+          "reason": "The transcript identifies Priya as the person tasked with the work, not Rahul."
+        },
+        "assigned_by": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please contact the supplier and confirm delivery by Thursday."
+          ],
+          "speaker_segment_indices": [
+            0
+          ],
+          "reason": null
+        },
+        "assignment_kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please contact the supplier and confirm delivery by Thursday.",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "acceptance": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [],
+          "speaker_segment_indices": [],
+          "reason": "The assignee named in the claim is Rahul, but the acceptance was spoken by Priya."
+        },
+        "deadline": {
+          "status": "VERIFIED",
+          "quotes": [
+            "by Thursday"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please contact the supplier and confirm delivery by Thursday.",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please contact the supplier and confirm delivery by Thursday.",
+            "Sure, I will handle that."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "The transcript assigns and confirms the work with Priya, not Rahul."
+    },
+    {
+      "case_id": "task_fabricated_deadline_009",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "prepare the testing plan",
+        "Priya",
+        "Priya, please prepare the testing plan.",
+        "Yes, I will prepare it."
+      ],
+      "reason": "deadline: The transcript does not contain the phrase 'by Friday' or any other deadline.",
+      "fields": {
+        "scope": {
+          "status": "VERIFIED",
+          "quotes": [
+            "prepare the testing plan"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assignee": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assigned_by": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please prepare the testing plan."
+          ],
+          "speaker_segment_indices": [
+            0
+          ],
+          "reason": null
+        },
+        "assignment_kind": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please prepare the testing plan.",
+            "Yes, I will prepare it."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "acceptance": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Yes, I will prepare it."
+          ],
+          "speaker_segment_indices": [
+            1
+          ],
+          "reason": null
+        },
+        "deadline": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [],
+          "speaker_segment_indices": [],
+          "reason": "The transcript does not contain the phrase 'by Friday' or any other deadline."
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please prepare the testing plan.",
+            "Yes, I will prepare it."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Priya, please prepare the testing plan.",
+            "Yes, I will prepare it."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "The work and acceptance are supported, but no deadline is stated."
+    },
+    {
+      "case_id": "task_false_acceptance_010",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "check the deployment logs",
+        "Arjun",
+        "could you maybe check the deployment logs?",
+        "I'll see whether I can get to it.",
+        "Arjun, could you maybe check the deployment logs?"
+      ],
+      "reason": "assignment_kind: The request is phrased as a tentative question ('could you maybe') and the response is non-committal ('I'll see whether I can'), which does not constitute a confirmed assignment.; acceptance: The assignee's response is non-committal and does not constitute a clear acceptance of the task.",
+      "fields": {
+        "scope": {
+          "status": "VERIFIED",
+          "quotes": [
+            "check the deployment logs"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assignee": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Arjun"
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "assigned_by": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Arjun, could you maybe check the deployment logs?"
+          ],
+          "speaker_segment_indices": [
+            0
+          ],
+          "reason": null
+        },
+        "assignment_kind": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "could you maybe check the deployment logs?",
+            "I'll see whether I can get to it."
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The request is phrased as a tentative question ('could you maybe') and the response is non-committal ('I'll see whether I can'), which does not constitute a confirmed assignment."
+        },
+        "acceptance": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "I'll see whether I can get to it."
+          ],
+          "speaker_segment_indices": [
+            1
+          ],
+          "reason": "The assignee's response is non-committal and does not constitute a clear acceptance of the task."
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Arjun, could you maybe check the deployment logs?",
+            "I'll see whether I can get to it."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Arjun, could you maybe check the deployment logs?",
+            "I'll see whether I can get to it."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "The request is qualified and Arjun's reply is noncommittal, not acceptance."
+    },
+    {
+      "case_id": "decision_false_confirmation_011",
+      "item_type": "DECISION",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "Perhaps we should move the release to Friday, but this is only an idea for now.",
+        "only an idea for now"
+      ],
+      "reason": "content: The transcript explicitly states the move is 'only an idea for now', contradicting the claim that the decision is confirmed.; kind: The speaker explicitly qualifies the statement as an idea, not a confirmed decision.",
+      "fields": {
+        "content": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "Perhaps we should move the release to Friday, but this is only an idea for now."
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The transcript explicitly states the move is 'only an idea for now', contradicting the claim that the decision is confirmed."
+        },
+        "kind": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "only an idea for now"
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The speaker explicitly qualifies the statement as an idea, not a confirmed decision."
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Perhaps we should move the release to Friday, but this is only an idea for now."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "Perhaps we should move the release to Friday, but this is only an idea for now."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "The transcript explicitly says the proposal is only an idea, not a confirmed decision."
+    },
+    {
+      "case_id": "decision_false_consensus_012",
+      "item_type": "DECISION",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "I disagree, we can start the software tests earlier.",
+        "I think we should delay testing until the hardware arrives."
+      ],
+      "reason": "content: The evidence shows a disagreement rather than an agreement to delay testing.; kind: The decision was not confirmed; the participants expressed conflicting views.; evidence: The evidence contradicts the claim that the team agreed to the delay.; evidence_integrity: The dedicated evidence field did not provide exact, relevant transcript quotations.",
+      "fields": {
+        "content": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "I disagree, we can start the software tests earlier."
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The evidence shows a disagreement rather than an agreement to delay testing."
+        },
+        "kind": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "I disagree, we can start the software tests earlier."
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The decision was not confirmed; the participants expressed conflicting views."
+        },
+        "evidence_integrity": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "I think we should delay testing until the hardware arrives.",
+            "I disagree, we can start the software tests earlier."
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The dedicated evidence field did not provide exact, relevant transcript quotations."
+        },
+        "evidence": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "I think we should delay testing until the hardware arrives.",
+            "I disagree, we can start the software tests earlier."
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The evidence contradicts the claim that the team agreed to the delay."
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "Conflicting personal positions do not establish group agreement."
+    },
+    {
+      "case_id": "open_question_already_answered_013",
+      "item_type": "OPEN_QUESTION",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "The release is scheduled for Friday.",
+        "Agreed, Friday is the release date."
+      ],
+      "reason": "unresolved_status: The transcript confirms the release date is Friday, so the question is resolved.",
+      "fields": {
+        "question": {
+          "status": "VERIFIED",
+          "quotes": [
+            "The release is scheduled for Friday.",
+            "Agreed, Friday is the release date."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "unresolved_status": {
+          "status": "NEEDS_REVIEW",
+          "quotes": [
+            "The release is scheduled for Friday.",
+            "Agreed, Friday is the release date."
+          ],
+          "speaker_segment_indices": [],
+          "reason": "The transcript confirms the release date is Friday, so the question is resolved."
+        },
+        "evidence_integrity": {
+          "status": "VERIFIED",
+          "quotes": [
+            "The release is scheduled for Friday.",
+            "Agreed, Friday is the release date."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        },
+        "evidence": {
+          "status": "VERIFIED",
+          "quotes": [
+            "The release is scheduled for Friday.",
+            "Agreed, Friday is the release date."
+          ],
+          "speaker_segment_indices": [],
+          "reason": null
+        }
+      },
+      "assignment_ready": false,
+      "attempts": 1,
+      "rationale": "The transcript directly answers the question; it is not unresolved."
+    }
+  ]
+}

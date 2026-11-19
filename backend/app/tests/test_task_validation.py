@@ -101,3 +101,20 @@ def test_pending_item_is_skipped_when_an_open_question_already_covers_the_same_l
     assert already_covered(["seg-1", "seg-6"], {"seg-6"})
     assert not already_covered(["seg-2"], {"seg-6"})
     assert not already_covered([], {"seg-6"})
+
+
+def test_low_asr_confidence_downgrades_and_flags_task():
+    low_asr = ActionInput(0, "Confirm hardware delivery", "Rahul", "CONFIRMED", True, 0.97, 0.45)
+    v = classify(low_asr, MATCH, OK_DEADLINE, True, T)
+    assert v.band == MEDIUM
+    assert any("speech recognition confidence is low" in flag for flag in v.flags)
+
+
+def test_high_asr_confidence_preserves_clear_high_confidence_task():
+    high_asr = ActionInput(0, "Confirm hardware delivery", "Rahul", "CONFIRMED", True, 0.97, 0.95)
+    assert classify(high_asr, MATCH, OK_DEADLINE, True, T).band == HIGH
+
+
+def test_missing_asr_confidence_does_not_penalize_legacy_or_imported_transcripts():
+    no_asr = ActionInput(0, "Confirm hardware delivery", "Rahul", "CONFIRMED", True, 0.97, None)
+    assert classify(no_asr, MATCH, OK_DEADLINE, True, T).band == HIGH

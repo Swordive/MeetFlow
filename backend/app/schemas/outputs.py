@@ -1,7 +1,7 @@
 import datetime as dt
 import uuid
 
-from pydantic import BaseModel, ConfigDict, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from app.models.enums import ConfidenceBand, DecisionKind, DocumentFormat, EvidenceRole, TaskPriority, TaskStatus
 
@@ -21,6 +21,10 @@ class DecisionRead(BaseModel):
     text: str
     confidence: float | None
     position: int
+    verification_status: str = "NOT_REQUIRED"
+    verification_reason: str | None = None
+    verification_quote: str | None = None
+    verification_details: dict = Field(default_factory=dict)
     evidence: list[DecisionEvidenceRead] = []
 
 
@@ -55,6 +59,11 @@ class TaskRead(BaseModel):
     final_confidence: float | None
     confidence_band: ConfidenceBand | None
     clarification_reason: str | None
+    ai_verification_status: str = "NOT_REQUIRED"
+    ai_verification_reason: str | None = None
+    ai_verification_quote: str | None = None
+    ai_verification_details: dict = Field(default_factory=dict)
+    asr_confidence: float | None = None
     project_id: uuid.UUID | None = None
     acknowledged_at: dt.datetime | None = None
     started_at: dt.datetime | None = None

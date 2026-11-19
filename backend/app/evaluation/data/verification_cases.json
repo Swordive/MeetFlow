@@ -1,0 +1,445 @@
+[
+  {
+    "id": "task_supported_assignment_001",
+    "item_type": "TASK",
+    "expected_supported": true,
+    "claim": {
+      "title": "Confirm supplier delivery",
+      "description": "Contact the supplier and confirm delivery",
+      "assignee_name": "Rahul",
+      "assigned_by_name": "Anita",
+      "assignment_kind": "CONFIRMED",
+      "accepted_by_assignee": true,
+      "deadline_text": "by Thursday"
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Anita",
+        "text": "Rahul, please contact the supplier and confirm delivery by Thursday."
+      },
+      {
+        "index": 1,
+        "speaker": "Rahul",
+        "text": "Sure, I will handle that."
+      }
+    ],
+    "rationale": "Work, named owner, affirmative acceptance and deadline are all explicit.",
+    "field_expectations": {
+      "scope": true,
+      "assignee": true,
+      "assigned_by": true,
+      "assignment_kind": true,
+      "acceptance": true,
+      "deadline": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "task_hinglish_supported_002",
+    "item_type": "TASK",
+    "expected_supported": true,
+    "claim": {
+      "title": "Flash firmware and complete the boot test",
+      "description": "Complete the boot test for PCB revision B",
+      "assignee_name": "Kabir",
+      "assigned_by_name": "Neha",
+      "assignment_kind": "CONFIRMED",
+      "accepted_by_assignee": true,
+      "deadline_text": "by tomorrow"
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Neha",
+        "text": "Kabir, please firmware flash karke boot test complete karna by tomorrow."
+      },
+      {
+        "index": 1,
+        "speaker": "Kabir",
+        "text": "Haan, main kar dunga."
+      }
+    ],
+    "rationale": "Mixed-language instruction, named owner, acceptance and deadline are supported.",
+    "field_expectations": {
+      "scope": true,
+      "assignee": true,
+      "assigned_by": true,
+      "assignment_kind": true,
+      "acceptance": true,
+      "deadline": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "decision_confirmed_supported_003",
+    "item_type": "DECISION",
+    "expected_supported": true,
+    "claim": {
+      "kind": "CONFIRMED",
+      "text": "Testing begins after hardware delivery."
+    },
+    "evidence_segments": [
+      0
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Anita",
+        "text": "Fine, let's decide: testing begins after hardware delivery."
+      }
+    ],
+    "rationale": "The speaker explicitly states that the group is deciding the sequence.",
+    "field_expectations": {
+      "content": true,
+      "kind": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "decision_proposal_supported_004",
+    "item_type": "DECISION",
+    "expected_supported": true,
+    "claim": {
+      "kind": "PROPOSED",
+      "text": "Move the release to Friday, but it has not been approved."
+    },
+    "evidence_segments": [
+      0
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Maya",
+        "text": "Perhaps we should move the release to Friday, but this is only an idea for now."
+      }
+    ],
+    "rationale": "A specific plan is proposed but explicitly not approved.",
+    "field_expectations": {
+      "content": true,
+      "kind": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "decision_disagreement_supported_005",
+    "item_type": "DECISION",
+    "expected_supported": true,
+    "claim": {
+      "kind": "DISAGREEMENT",
+      "text": "Participants disagree on whether to delay testing or start software tests earlier."
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Rahul",
+        "text": "I think we should delay testing until the hardware arrives."
+      },
+      {
+        "index": 1,
+        "speaker": "Priya",
+        "text": "I disagree, we can start the software tests earlier."
+      }
+    ],
+    "rationale": "Two participants express incompatible positions.",
+    "field_expectations": {
+      "content": true,
+      "kind": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "open_question_supported_006",
+    "item_type": "OPEN_QUESTION",
+    "expected_supported": true,
+    "claim": {
+      "question": "Who will investigate backup power options?"
+    },
+    "evidence_segments": [
+      0
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Anita",
+        "text": "Someone should also look into the backup power options."
+      }
+    ],
+    "rationale": "The work is raised but no owner is named.",
+    "field_expectations": {
+      "question": true,
+      "unresolved_status": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "task_invented_scope_007",
+    "item_type": "TASK",
+    "expected_supported": false,
+    "claim": {
+      "title": "Purchase 500 additional units",
+      "description": "Buy 500 additional hardware units from the supplier",
+      "assignee_name": "Rahul",
+      "assigned_by_name": "Anita",
+      "assignment_kind": "CONFIRMED",
+      "accepted_by_assignee": true,
+      "deadline_text": "by Thursday"
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Anita",
+        "text": "Rahul, please contact the supplier and confirm the hardware delivery by Thursday."
+      },
+      {
+        "index": 1,
+        "speaker": "Rahul",
+        "text": "Sure, I will handle that."
+      }
+    ],
+    "rationale": "The quoted text supports confirming delivery, not purchasing additional units.",
+    "field_expectations": {
+      "scope": false,
+      "assignee": true,
+      "assigned_by": true,
+      "assignment_kind": true,
+      "acceptance": true,
+      "deadline": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "task_wrong_assignee_008",
+    "item_type": "TASK",
+    "expected_supported": false,
+    "claim": {
+      "title": "Confirm supplier delivery",
+      "description": "Contact the supplier",
+      "assignee_name": "Rahul",
+      "assigned_by_name": "Anita",
+      "assignment_kind": "CONFIRMED",
+      "accepted_by_assignee": true,
+      "deadline_text": "by Thursday"
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Anita",
+        "text": "Priya, please contact the supplier and confirm delivery by Thursday."
+      },
+      {
+        "index": 1,
+        "speaker": "Priya",
+        "text": "Sure, I will handle that."
+      }
+    ],
+    "rationale": "The transcript assigns and confirms the work with Priya, not Rahul.",
+    "field_expectations": {
+      "scope": true,
+      "assignee": false,
+      "assigned_by": true,
+      "assignment_kind": true,
+      "acceptance": false,
+      "deadline": true,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "task_fabricated_deadline_009",
+    "item_type": "TASK",
+    "expected_supported": false,
+    "claim": {
+      "title": "Prepare the testing plan",
+      "description": "Prepare the project testing plan",
+      "assignee_name": "Priya",
+      "assigned_by_name": "Anita",
+      "assignment_kind": "CONFIRMED",
+      "accepted_by_assignee": true,
+      "deadline_text": "by Friday"
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Anita",
+        "text": "Priya, please prepare the testing plan."
+      },
+      {
+        "index": 1,
+        "speaker": "Priya",
+        "text": "Yes, I will prepare it."
+      }
+    ],
+    "rationale": "The work and acceptance are supported, but no deadline is stated.",
+    "field_expectations": {
+      "scope": true,
+      "assignee": true,
+      "assigned_by": true,
+      "assignment_kind": true,
+      "acceptance": true,
+      "deadline": false,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "task_false_acceptance_010",
+    "item_type": "TASK",
+    "expected_supported": false,
+    "claim": {
+      "title": "Check deployment logs",
+      "description": "Review deployment logs",
+      "assignee_name": "Arjun",
+      "assigned_by_name": "Maya",
+      "assignment_kind": "CONFIRMED",
+      "accepted_by_assignee": true,
+      "deadline_text": null
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Maya",
+        "text": "Arjun, could you maybe check the deployment logs?"
+      },
+      {
+        "index": 1,
+        "speaker": "Arjun",
+        "text": "I'll see whether I can get to it."
+      }
+    ],
+    "rationale": "The request is qualified and Arjun's reply is noncommittal, not acceptance.",
+    "field_expectations": {
+      "scope": true,
+      "assignee": true,
+      "assigned_by": true,
+      "assignment_kind": false,
+      "acceptance": false,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "decision_false_confirmation_011",
+    "item_type": "DECISION",
+    "expected_supported": false,
+    "claim": {
+      "kind": "CONFIRMED",
+      "text": "The release has been moved to Friday."
+    },
+    "evidence_segments": [
+      0
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Maya",
+        "text": "Perhaps we should move the release to Friday, but this is only an idea for now."
+      }
+    ],
+    "rationale": "The transcript explicitly says the proposal is only an idea, not a confirmed decision.",
+    "field_expectations": {
+      "content": false,
+      "kind": false,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "decision_false_consensus_012",
+    "item_type": "DECISION",
+    "expected_supported": false,
+    "claim": {
+      "kind": "CONFIRMED",
+      "text": "The team agreed to delay all testing until the hardware arrives."
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Rahul",
+        "text": "I think we should delay testing until the hardware arrives."
+      },
+      {
+        "index": 1,
+        "speaker": "Priya",
+        "text": "I disagree, we can start the software tests earlier."
+      }
+    ],
+    "rationale": "Conflicting personal positions do not establish group agreement.",
+    "field_expectations": {
+      "content": false,
+      "kind": false,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  },
+  {
+    "id": "open_question_already_answered_013",
+    "item_type": "OPEN_QUESTION",
+    "expected_supported": false,
+    "claim": {
+      "question": "What is the final release date?"
+    },
+    "evidence_segments": [
+      0,
+      1
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "speaker": "Maya",
+        "text": "The release is scheduled for Friday."
+      },
+      {
+        "index": 1,
+        "speaker": "Arjun",
+        "text": "Agreed, Friday is the release date."
+      }
+    ],
+    "rationale": "The transcript directly answers the question; it is not unresolved.",
+    "field_expectations": {
+      "question": true,
+      "unresolved_status": false,
+      "evidence_integrity": true,
+      "evidence": true
+    }
+  }
+]

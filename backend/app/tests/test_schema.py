@@ -1,4 +1,6 @@
 """Schema-level checks that need no running database."""
+import pytest
+
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.dialects import postgresql
 
@@ -9,7 +11,7 @@ REQUIRED_TABLES = {
     "meeting_participants", "audio_files", "transcript_segments", "speaker_profiles",
     "meeting_decisions", "meeting_topics", "tasks", "task_assignments", "task_updates",
     "task_evidence", "notifications", "email_logs", "reminder_logs", "audit_logs",
-    "oauth_connections",
+    "oauth_connections", "analysis_feedback",
 }
 
 
@@ -48,3 +50,23 @@ def test_duplicate_protection_constraints_present():
         for con in reminder.constraints
         if con.__class__.__name__ == "UniqueConstraint"
     )
+
+
+def test_analysis_feedback_correction_requires_corrected_value():
+    from app.schemas.analysis_feedback import AnalysisFeedbackCreate
+    from pydantic import ValidationError
+    import uuid
+
+    with pytest.raises(ValidationError):
+        AnalysisFeedbackCreate(target_type="TASK", target_id=uuid.uuid4(), feedback_type="CORRECTION")
+    valid = AnalysisFeedbackCreate(target_type="TASK", target_id=uuid.uuid4(), feedback_type="CORRECTION",
+                                   corrected_value="Assign the testing plan to Priya.")
+    assert valid.corrected_value.startswith("Assign")
+
+
+def test_analysis_feedback_wrong_flag_does_not_require_a_note():
+    from app.schemas.analysis_feedback import AnalysisFeedbackCreate
+    import uuid
+
+    data = AnalysisFeedbackCreate(target_type="DECISION", target_id=uuid.uuid4(), feedback_type="WRONG")
+    assert data.note is None and data.corrected_value is None

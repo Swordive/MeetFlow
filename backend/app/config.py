@@ -73,6 +73,8 @@ class Settings(BaseSettings):
     llm_max_retries: int = 2  # corrective retries when the model returns invalid JSON
     llm_timeout_seconds: float = 120.0
     llm_temperature: float = 0.0  # a negative value means "do not send a temperature"
+    llm_analysis_chunk_chars: int = 18000  # approximate prompt window for long-meeting analysis
+    llm_analysis_chunk_overlap_segments: int = 2  # retain context across adjacent chunks
 
     # Email (Stage 5)
     email_provider: str = "gmail"

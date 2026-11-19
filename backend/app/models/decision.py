@@ -1,6 +1,7 @@
 import uuid
 
-from sqlalchemy import Float, ForeignKey, Integer, Text
+from sqlalchemy import Float, ForeignKey, Integer, String, Text, text as sql_text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -18,6 +19,10 @@ class MeetingDecision(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     text: Mapped[str] = mapped_column(Text)
     confidence: Mapped[float | None] = mapped_column(Float)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    verification_status: Mapped[str] = mapped_column(String(30), default="NOT_REQUIRED", server_default="NOT_REQUIRED")
+    verification_reason: Mapped[str | None] = mapped_column(Text)
+    verification_quote: Mapped[str | None] = mapped_column(Text)
+    verification_details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=sql_text("'{}'::jsonb"), nullable=False)
 
     meeting = relationship("Meeting", back_populates="decisions", lazy="raise")
     evidence = relationship("DecisionEvidence", back_populates="decision", lazy="raise")

@@ -61,3 +61,35 @@ def test_speaking_in_the_discussion_raises_confidence_slightly():
     base = match_assignee("Priya", DIRECTORY, ctx(participant_ids={"priya"}))
     boosted = match_assignee("Priya", DIRECTORY, ctx(participant_ids={"priya"}, evidence_speaker_ids={"priya"}))
     assert boosted.confidence > base.confidence
+
+
+def test_assigned_by_is_never_inferred_when_not_explicitly_claimed():
+    from app.services.analysis_stages import _verified_assigned_by_employee_id
+
+    result = _verified_assigned_by_employee_id(
+        None,
+        {"fields": {"assigned_by": {"status": "NOT_CLAIMED"}}},
+        DIRECTORY,
+        {"participant_ids": {"anita"}},
+    )
+    assert result is None
+
+
+def test_assigned_by_is_resolved_only_when_explicitly_verified():
+    from app.services.analysis_stages import _verified_assigned_by_employee_id
+
+    result = _verified_assigned_by_employee_id(
+        "Anita Rao",
+        {"fields": {"assigned_by": {"status": "VERIFIED"}}},
+        DIRECTORY,
+        {"participant_ids": {"anita"}},
+    )
+    assert result == "anita"
+
+    unsupported = _verified_assigned_by_employee_id(
+        "Anita Rao",
+        {"fields": {"assigned_by": {"status": "NEEDS_REVIEW"}}},
+        DIRECTORY,
+        {"participant_ids": {"anita"}},
+    )
+    assert unsupported is None

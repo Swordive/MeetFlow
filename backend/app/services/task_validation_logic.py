@@ -26,6 +26,7 @@ class ActionInput:
     assignment_kind: str  # CONFIRMED | TENTATIVE | NO_OWNER | HYPOTHETICAL
     accepted_by_assignee: bool
     confidence: float
+    asr_confidence: float | None = None
 
 
 @dataclass
@@ -44,11 +45,20 @@ class Validated:
         return "; ".join(self.flags) if self.flags else None
 
 
-_BLOCKING = ("assignee unresolved", "assignment is tentative", "deadline unclear", "conflicting")
+_BLOCKING = ("assignee unresolved", "assignment is tentative", "deadline unclear", "conflicting",
+             "speech recognition confidence is low")
 
 
 def classify(a: ActionInput, match: MatchResult | None, deadline: DeadlineResult, accepted: bool, t: Thresholds) -> Validated:
     v = Validated(a, match, deadline, accepted, LOW, a.confidence)
+    if a.asr_confidence is not None:
+        # Whisper's confidence is not a calibrated probability, so use it as a conservative
+        # reliability factor rather than treating it as ground truth. Very low scores block HIGH.
+        asr = max(0.0, min(1.0, a.asr_confidence))
+        v.score = round(v.score * (0.7 + 0.3 * asr), 3)
+        if asr < 0.70:
+            v.flags.append(f"speech recognition confidence is low ({asr:.2f})")
+
     if a.assignment_kind == "HYPOTHETICAL":
         v.flags.append("hypothetical, not a commitment")
         return v
@@ -57,11 +67,11 @@ def classify(a: ActionInput, match: MatchResult | None, deadline: DeadlineResult
         return v
     if match is None or match.status != "MATCHED":
         v.flags.append(f"assignee unresolved: {match.reason if match else 'not resolved'}")
-        v.score = round(a.confidence * 0.7, 3)
-        v.band = MEDIUM if a.confidence >= t.medium else LOW
+        v.score = round(v.score * 0.7, 3)
+        v.band = MEDIUM if v.score >= t.medium else LOW
         return v
 
-    v.score = a.confidence * match.confidence
+    v.score = v.score * match.confidence
     if match.reason:
         v.flags.append(match.reason)
     if a.assignment_kind == "TENTATIVE":

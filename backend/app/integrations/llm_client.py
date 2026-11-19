@@ -99,9 +99,56 @@ class MockLLMClient:
     """Development stand-in: returns a canned analysis for the demo meeting and an empty one otherwise."""
 
     def complete(self, messages: list[Message]) -> str:
+        user_content = next((m["content"] for m in messages if m["role"] == "user"), "")
+        if "verification_items" in user_content:
+            log.warning("MOCK LLM in use: returning canned verification results for demo/test use.")
+            try:
+                payload = json.loads(user_content)
+                items = payload.get("verification_items", [])
+            except (json.JSONDecodeError, AttributeError):
+                items = []
+            results = []
+            for item in items:
+                evidence = item.get("evidence", []) if isinstance(item, dict) else []
+                quotes = [entry.get("text", "") for entry in evidence if isinstance(entry, dict) and entry.get("text")]
+                fields_to_verify = item.get("fields_to_verify", {}) if isinstance(item, dict) else {}
+                claim = item.get("claim", {}) if isinstance(item, dict) else {}
+                field_results = {}
+                for name, definition in fields_to_verify.items():
+                    field_quotes = quotes[:1]
+                    field_result = {
+                        "supported": bool(quotes),
+                        "quotes": field_quotes,
+                        "reason": None if quotes else "No transcript evidence was supplied.",
+                    }
+                    expected_speaker = None
+                    if name == "assigned_by":
+                        expected_speaker = claim.get("assigned_by_name")
+                    elif name == "acceptance":
+                        expected_speaker = claim.get("assignee_name")
+                    if expected_speaker:
+                        target = str(expected_speaker).casefold().strip()
+                        selected = [entry for entry in evidence if str(entry.get("speaker") or "").casefold().strip() == target]
+                        if not selected and len(target.split()) == 1:
+                            selected = [entry for entry in evidence
+                                        if str(entry.get("speaker") or "").casefold().strip().split(" ")[0] == target]
+                        if selected:
+                            field_result["speaker_segment_indices"] = [entry.get("segment_index") for entry in selected]
+                            field_result["quotes"] = [selected[0].get("text", "")]
+                        else:
+                            field_result["supported"] = False
+                            field_result["quotes"] = []
+                            field_result["reason"] = "No identified matching speaker segment was supplied."
+                    field_results[name] = field_result
+                results.append({
+                    "item_type": item.get("item_type"),
+                    "item_index": item.get("item_index"),
+                    "fields": field_results,
+                })
+            return json.dumps({"results": results}, ensure_ascii=False)
+
         log.warning("MOCK LLM in use: the analysis is canned, not produced from your transcript.")
-        transcript = next((m["content"] for m in messages if m["role"] == "user"), "")
-        return json.dumps(_MOCK_ANALYSIS if "hardware delivery" in transcript.lower() else _EMPTY_ANALYSIS)
+        return json.dumps(_MOCK_ANALYSIS if "hardware delivery" in user_content.lower() else _EMPTY_ANALYSIS)
 
 
 def get_llm_client(settings: Settings) -> LLMClient:

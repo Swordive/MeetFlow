@@ -37,7 +37,9 @@ async def _decision_reads(db: AsyncSession, decisions: list[MeetingDecision]) ->
                 speaker_label=s.speaker_label if s else None,
                 text=(s.corrected_text if s and s.corrected_text is not None else (s.original_text if s else None))))
         out.append(DecisionRead(id=d.id, meeting_id=d.meeting_id, kind=d.kind, text=d.text, confidence=d.confidence,
-                                position=d.position, evidence=evidence))
+                                position=d.position, verification_status=d.verification_status,
+                                verification_reason=d.verification_reason, verification_quote=d.verification_quote,
+                                verification_details=d.verification_details or {}, evidence=evidence))
     return out
 
 

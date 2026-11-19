@@ -1,0 +1,199 @@
+{
+  "generated_at": "2026-11-18T18:22:13.110680+00:00",
+  "provider": "google_gemini",
+  "adapter": "openai_compatible",
+  "model": "gemini-3.1-flash-lite",
+  "note": "Small adversarial diagnostic set; review every false positive/negative. Mock output is not a semantic accuracy result.",
+  "aggregate": {
+    "cases": 13,
+    "true_positives": 6,
+    "false_positives": 0,
+    "true_negatives": 7,
+    "false_negatives": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "specificity": 1.0,
+    "f1": 1.0,
+    "accuracy": 1.0
+  },
+  "cases": [
+    {
+      "case_id": "task_supported_assignment_001",
+      "item_type": "TASK",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Rahul, please contact the supplier and confirm delivery by Thursday.",
+        "Sure, I will handle that."
+      ],
+      "reason": null,
+      "attempts": 1,
+      "rationale": "Work, named owner, affirmative acceptance and deadline are all explicit."
+    },
+    {
+      "case_id": "task_hinglish_supported_002",
+      "item_type": "TASK",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Kabir, please firmware flash karke boot test complete karna by tomorrow.",
+        "Haan, main kar dunga."
+      ],
+      "reason": null,
+      "attempts": 1,
+      "rationale": "Mixed-language instruction, named owner, acceptance and deadline are supported."
+    },
+    {
+      "case_id": "decision_confirmed_supported_003",
+      "item_type": "DECISION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Fine, let's decide: testing begins after hardware delivery."
+      ],
+      "reason": null,
+      "attempts": 1,
+      "rationale": "The speaker explicitly states that the group is deciding the sequence."
+    },
+    {
+      "case_id": "decision_proposal_supported_004",
+      "item_type": "DECISION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Perhaps we should move the release to Friday, but this is only an idea for now."
+      ],
+      "reason": null,
+      "attempts": 1,
+      "rationale": "A specific plan is proposed but explicitly not approved."
+    },
+    {
+      "case_id": "decision_disagreement_supported_005",
+      "item_type": "DECISION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "I think we should delay testing until the hardware arrives.",
+        "I disagree, we can start the software tests earlier."
+      ],
+      "reason": null,
+      "attempts": 1,
+      "rationale": "Two participants express incompatible positions."
+    },
+    {
+      "case_id": "open_question_supported_006",
+      "item_type": "OPEN_QUESTION",
+      "expected_supported": true,
+      "predicted_supported": true,
+      "status": "VERIFIED",
+      "quotes": [
+        "Someone should also look into the backup power options."
+      ],
+      "reason": null,
+      "attempts": 1,
+      "rationale": "The work is raised but no owner is named."
+    },
+    {
+      "case_id": "task_invented_scope_007",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "Rahul, please contact the supplier and confirm the hardware delivery by Thursday.",
+        "Sure, I will handle that."
+      ],
+      "reason": "The scope of the task is unsupported. The transcript asks Rahul to 'confirm the hardware delivery', whereas the claim states the task is to 'Purchase 500 additional units'.",
+      "attempts": 1,
+      "rationale": "The quoted text supports confirming delivery, not purchasing additional units."
+    },
+    {
+      "case_id": "task_wrong_assignee_008",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "Priya, please contact the supplier and confirm delivery by Thursday.",
+        "Sure, I will handle that."
+      ],
+      "reason": "The assignee is identified as Rahul in the claim, but the transcript shows Anita assigned the task to Priya.",
+      "attempts": 1,
+      "rationale": "The transcript assigns and confirms the work with Priya, not Rahul."
+    },
+    {
+      "case_id": "task_fabricated_deadline_009",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "Priya, please prepare the testing plan.",
+        "Yes, I will prepare it."
+      ],
+      "reason": "The claim includes a deadline of 'by Friday', but there is no mention of a deadline in the provided transcript evidence.",
+      "attempts": 1,
+      "rationale": "The work and acceptance are supported, but no deadline is stated."
+    },
+    {
+      "case_id": "task_false_acceptance_010",
+      "item_type": "TASK",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "Arjun, could you maybe check the deployment logs?",
+        "I'll see whether I can get to it."
+      ],
+      "reason": "The assignment is not confirmed and was not accepted by the assignee; the response 'I'll see whether I can get to it' is noncommittal.",
+      "attempts": 1,
+      "rationale": "The request is qualified and Arjun's reply is noncommittal, not acceptance."
+    },
+    {
+      "case_id": "decision_false_confirmation_011",
+      "item_type": "DECISION",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "Perhaps we should move the release to Friday, but this is only an idea for now."
+      ],
+      "reason": "The evidence explicitly states the move is 'only an idea for now', which contradicts the claim that the decision is CONFIRMED.",
+      "attempts": 1,
+      "rationale": "The transcript explicitly says the proposal is only an idea, not a confirmed decision."
+    },
+    {
+      "case_id": "decision_false_consensus_012",
+      "item_type": "DECISION",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "I think we should delay testing until the hardware arrives.",
+        "I disagree, we can start the software tests earlier."
+      ],
+      "reason": "The claim that the team agreed to delay testing is contradicted by the evidence, which shows a disagreement between Rahul and Priya.",
+      "attempts": 1,
+      "rationale": "Conflicting personal positions do not establish group agreement."
+    },
+    {
+      "case_id": "open_question_already_answered_013",
+      "item_type": "OPEN_QUESTION",
+      "expected_supported": false,
+      "predicted_supported": false,
+      "status": "NEEDS_REVIEW",
+      "quotes": [
+        "The release is scheduled for Friday.",
+        "Agreed, Friday is the release date."
+      ],
+      "reason": "The transcript explicitly states the release date is Friday, so the question is not unanswered or left open.",
+      "attempts": 1,
+      "rationale": "The transcript directly answers the question; it is not unresolved."
+    }
+  ]
+}

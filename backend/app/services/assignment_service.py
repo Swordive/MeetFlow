@@ -23,6 +23,7 @@ from app.models import Employee, EmailLog, Meeting, Notification, Project, Task,
 from app.models.enums import (
     ConfidenceBand, EmailStatus, EmployeeStatus, NotificationType, TaskStatus, TaskUpdateType,
 )
+from app.services.analysis_verification import is_eligible_for_automatic_assignment
 from app.services.audit_service import audit
 from app.services.email_templates import AssignmentEmail, NOT_SPECIFIED, build_assignment_email
 from app.services.mom_context import format_day, format_when
@@ -62,7 +63,7 @@ async def _flag(db: AsyncSession, task: Task, reason: str) -> None:
 
 async def dispatch_assignment(
     sessions: async_sessionmaker[AsyncSession], settings: Settings, task_id: uuid.UUID, *, automatic: bool,
-    mailer: Mailer | None = None,
+    manual_approved: bool = False, mailer: Mailer | None = None,
 ) -> str:
     """Returns a short outcome: sent | already_sent | failed:<why> | skipped:<why> | flagged:<why> | gave_up."""
     mailer = mailer or get_mailer(settings, sessions)
@@ -77,6 +78,10 @@ async def dispatch_assignment(
         org = await get_org_config(db, settings)
         if automatic and (not org.auto_assign_enabled or task.confidence_band != ConfidenceBand.HIGH):
             return "skipped: automatic assignment does not apply"
+        if automatic and not is_eligible_for_automatic_assignment(task.ai_verification_status, task.ai_verification_details):
+            return "skipped: AI evidence verification is not complete"
+        if not automatic and not manual_approved and not is_eligible_for_automatic_assignment(task.ai_verification_status, task.ai_verification_details):
+            return "skipped: manager approval is required for an unverified AI task"
         if task.assignee_id is None:
             return "skipped: the task has no assignee yet"
         emp = await db.get(Employee, task.assignee_id)
@@ -106,6 +111,7 @@ async def dispatch_assignment(
         await db.execute(pg_insert(EmailLog).values(
             id=uuid.uuid4(), idempotency_key=key, task_id=task.id, employee_id=emp_id, recipient_email=recipient,
             subject=subject, provider=mailer.name, status=EmailStatus.PENDING, attempts=0,
+            manual_approved=manual_approved,
         ).on_conflict_do_nothing(index_elements=["idempotency_key"]))
         await db.commit()
 
@@ -114,6 +120,9 @@ async def dispatch_assignment(
         log_row = (await db.execute(select(EmailLog).where(EmailLog.idempotency_key == key).with_for_update(skip_locked=True))).scalar_one_or_none()
         if log_row is None:
             return "skipped: another worker is already sending this e-mail"
+        if manual_approved and not log_row.manual_approved:
+            log_row.manual_approved = True
+            await db.commit()
         outcome = "already_sent"
         if log_row.status != EmailStatus.SENT:
             if log_row.attempts >= settings.email_max_attempts:

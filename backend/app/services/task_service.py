@@ -18,6 +18,7 @@ from app.services.audit_service import audit
 from app.services.errors import ServiceError
 from app.services.notification_service import notify
 from app.services.queueing import enqueue
+from app.services.verification_review_logic import build_manager_approval_details
 from app.services.task_state_logic import ACTIVE_STATES, TransitionError, check_transition, is_overdue, timestamp_changes
 
 
@@ -27,6 +28,17 @@ def _now() -> dt.datetime:
 
 def _is_admin(user: User) -> bool:
     return ROLE_RANK[user.role] >= ROLE_RANK[Role.ADMIN]
+
+
+def _apply_manager_approval(task: Task, user: User, note: str | None, fields: set[str] | list[str] | tuple[str, ...]) -> None:
+    """Persist an explicit human override without rewriting the original AI field verdicts."""
+    task.ai_verification_details = build_manager_approval_details(
+        task.ai_verification_details,
+        manager_id=str(user.id),
+        note=note,
+        fields=fields,
+        approved_at=_now().isoformat(),
+    )
 
 
 # ---------- visibility and permissions ----------
@@ -177,7 +189,7 @@ async def create_task(db: AsyncSession, user: User, data: TaskCreate, ip: str | 
     _record(db, task, TaskUpdateType.STATUS_CHANGE, user, "Created manually.", None, task.status)
     await audit(db, "task.created", actor_id=user.id, entity_type="task", entity_id=task.id, ip=ip)
     await db.commit()
-    queued = await enqueue("email.dispatch_task", str(task.id), False, queue="email") if assignee else True
+    queued = await enqueue("email.dispatch_task", str(task.id), False, True, queue="email") if assignee else True
     return await _reload(db, user, task.id), queued
 
 
@@ -220,6 +232,18 @@ async def update_task(db: AsyncSession, user: User, task_id: uuid.UUID, data: Ta
     if notes:
         _record(db, task, TaskUpdateType.DEADLINE_CHANGE if deadline_changed else TaskUpdateType.COMMENT, user,
                 "; ".join(notes) + (f". Reason: {data.reason}" if data.reason else ""))
+        if task.meeting_id is not None:
+            verification_details = dict(task.ai_verification_details or {})
+            edits = list(verification_details.get("manager_edits", []))
+            edits.append({
+                "fields": [field for field in ("title", "description", "priority", "category", "project_id", "deadline_date")
+                           if field in changes or (field == "deadline_date" and deadline_changed)],
+                "edited_at": _now().isoformat(),
+                "edited_by_user_id": str(user.id),
+                "reason": data.reason,
+            })
+            verification_details["manager_edits"] = edits
+            task.ai_verification_details = verification_details
         await audit(db, "task.edited", actor_id=user.id, entity_type="task", entity_id=task.id, ip=ip, details={"changes": notes})
     await db.commit()
     return await _reload(db, user, task_id)
@@ -304,6 +328,7 @@ async def reassign(db: AsyncSession, user: User, task_id: uuid.UUID, data: Reass
     if was_active:  # the new person must receive their own e-mail and acknowledge it
         task.status, task.acknowledged_at, task.started_at = TaskStatus.PENDING_VERIFICATION, None, None
         task.confidence_band = ConfidenceBand.HIGH
+        _apply_manager_approval(task, user, data.reason or "Manager reassigned the task.", {"assignee", "assignment"})
     old_name = (await db.get(Employee, old_id)).full_name if old_id else "nobody"
     _record(db, task, TaskUpdateType.REASSIGNMENT, user,
             f"Reassigned from {old_name} to {new.full_name}." + (f" Reason: {data.reason}" if data.reason else ""), previous, task.status)
@@ -313,7 +338,7 @@ async def reassign(db: AsyncSession, user: User, task_id: uuid.UUID, data: Reass
     await audit(db, "task.reassigned", actor_id=user.id, entity_type="task", entity_id=task.id, ip=ip,
                 details={"from": str(old_id) if old_id else None, "to": str(new.id)})
     await db.commit()
-    queued = await enqueue("email.dispatch_task", str(task_id), False, queue="email") if task.status == TaskStatus.PENDING_VERIFICATION else True
+    queued = await enqueue("email.dispatch_task", str(task_id), False, True, queue="email") if task.status == TaskStatus.PENDING_VERIFICATION else True
     return await _reload(db, user, task_id), queued
 
 
@@ -340,15 +365,26 @@ async def resolve(db: AsyncSession, user: User, task_id: uuid.UUID, data: Resolv
     else:
         deadline = None
     task.assignee_id, task.deadline_date, task.deadline_needs_clarification = assignee.id, deadline, False
+    if data.no_deadline:
+        # Do not let an unsupported original phrase leak into the assignment email as an unconfirmed deadline.
+        task.deadline_raw = None
     if data.priority:
         task.priority = data.priority
     task.clarification_reason, task.status, task.confidence_band = None, TaskStatus.PENDING_VERIFICATION, ConfidenceBand.HIGH
     task.assigned_by_id = task.assigned_by_id or user.employee_id
+    # Preserve the original AI field verdicts, but record the explicit manager override separately.
+    # The dispatcher/safety-net can then distinguish a human-approved exception from auto-approval.
+    resolved_fields = {"assignee", "scope", "assignment_kind", "acceptance", "evidence"}
+    if task.deadline_raw or data.deadline_date is not None or data.no_deadline:
+        resolved_fields.add("deadline")
+    if data.priority is not None:
+        resolved_fields.add("priority")
+    _apply_manager_approval(task, user, data.note, resolved_fields)
     _record(db, task, TaskUpdateType.CLARIFICATION, user, data.note or f"Resolved: assigned to {assignee.full_name}, deadline {deadline or 'none'}.",
             TaskStatus.NEEDS_CLARIFICATION, TaskStatus.PENDING_VERIFICATION)
     await audit(db, "task.clarified", actor_id=user.id, entity_type="task", entity_id=task.id, ip=ip)
     await db.commit()
-    queued = await enqueue("email.dispatch_task", str(task_id), False, queue="email")
+    queued = await enqueue("email.dispatch_task", str(task_id), False, True, queue="email")
     return await _reload(db, user, task_id), queued
 
 
@@ -363,7 +399,8 @@ async def send_assignment(db: AsyncSession, user: User, task_id: uuid.UUID, ip: 
         raise ServiceError(422, "The task has no assignee. Use resolve or reassign first.")
     await _active_employee(db, task.assignee_id)
     task.confidence_band = ConfidenceBand.HIGH
+    _apply_manager_approval(task, user, "Manager approved assignment delivery.", {"assignment"})
     await audit(db, "task.assignment_approved", actor_id=user.id, entity_type="task", entity_id=task.id, ip=ip)
     await db.commit()
-    queued = await enqueue("email.dispatch_task", str(task_id), False, queue="email")
+    queued = await enqueue("email.dispatch_task", str(task_id), False, True, queue="email")
     return await _reload(db, user, task_id), queued

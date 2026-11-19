@@ -2,6 +2,7 @@ import datetime as dt
 import uuid
 
 from sqlalchemy import Boolean, Date, DateTime, Float, Index, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin, fk, pg_enum
@@ -45,6 +46,14 @@ class Task(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     final_confidence: Mapped[float | None] = mapped_column(Float)
     confidence_band: Mapped[ConfidenceBand | None] = mapped_column(pg_enum(ConfidenceBand))
     clarification_reason: Mapped[str | None] = mapped_column(Text)
+    # Stage 6: stores the item-wide summary plus field-level AI evidence verdicts.
+    # Automatic assignment requires assignment-critical fields to pass, or explicit manager approval.
+    # NOT_REQUIRED is used for manually-created tasks and backwards compatibility.
+    ai_verification_status: Mapped[str] = mapped_column(String(30), default="NOT_REQUIRED", server_default="NOT_REQUIRED")
+    ai_verification_reason: Mapped[str | None] = mapped_column(Text)
+    ai_verification_quote: Mapped[str | None] = mapped_column(Text)
+    ai_verification_details: Mapped[dict] = mapped_column(JSONB, default=dict, server_default=text("'{}'::jsonb"), nullable=False)
+    asr_confidence: Mapped[float | None] = mapped_column(Float)  # mean confidence of supporting transcript segments
     assignee_name_raw: Mapped[str | None] = mapped_column(String(200))  # what was actually said
 
     # Idempotency: the same extracted task can never be created twice for a meeting.

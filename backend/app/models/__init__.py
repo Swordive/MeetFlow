@@ -1,6 +1,7 @@
 """Import every model so Base.metadata is complete (Alembic autogenerate relies on this)."""
 
 from app.models.audit_log import AuditLog
+from app.models.analysis_feedback import AnalysisFeedback
 from app.models.auth_token import RefreshToken, UserToken
 from app.models.base import Base
 from app.models.decision import DecisionEvidence, MeetingDecision
@@ -22,7 +23,7 @@ from app.models.transcript import TranscriptSegment
 from app.models.user import User
 
 __all__ = [
-    "AuditLog", "Base", "DecisionEvidence", "MeetingDecision", "Department", "Employee",
+    "AuditLog", "AnalysisFeedback", "Base", "DecisionEvidence", "MeetingDecision", "Department", "Employee",
     "SpeakerProfile", "AudioFile", "Meeting", "MeetingDocument", "MeetingParticipant",
     "MeetingTopic", "EmailLog", "Notification", "OAuthConnection", "ReminderLog",
     "OrganisationSettings", "Project", "ProjectMember", "Task", "TaskAssignment",

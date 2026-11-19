@@ -64,10 +64,13 @@ def test_token_encryption_roundtrip_and_failures():
 
 def test_settings_validation():
     ok = SettingsUpdate(reminder_schedule_hours=[24, -48, 0, -24], high_confidence_threshold=0.9, medium_confidence_threshold=0.5,
-                        mom_template="acme_2026", mom_formats=["PDF", "PDF", "HTML"], timezone="Asia/Kolkata")
+                        mom_template="acme_2026", mom_formats=["PDF", "PDF", "HTML"], timezone="Asia/Kolkata",
+                        company_vocabulary=[" FPGA ", "fpga", "PCB"])
     assert ok.reminder_schedule_hours == [-48, -24, 0, 24] and ok.mom_formats == ["PDF", "HTML"]
+    assert ok.company_vocabulary == ["FPGA", "PCB"]
     for bad in (dict(timezone="Mars/Olympus"), dict(mom_template="../../etc/passwd"), dict(mom_formats=[]),
                 dict(reminder_schedule_hours=[-24, -24]), dict(reminder_schedule_hours=[99999]),
-                dict(high_confidence_threshold=0.5, medium_confidence_threshold=0.7), dict(high_confidence_threshold=1.5)):
+                dict(high_confidence_threshold=0.5, medium_confidence_threshold=0.7), dict(high_confidence_threshold=1.5),
+                dict(company_vocabulary=["x" * 61]), dict(company_vocabulary=["a"] * 101)):
         with pytest.raises(ValidationError):
             SettingsUpdate(**bad)

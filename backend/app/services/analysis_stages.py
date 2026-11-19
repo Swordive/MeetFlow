@@ -24,6 +24,7 @@ from app.schemas.analysis import MeetingAnalysis
 from app.services import document_service
 from app.services.audit_service import audit
 from app.services.analysis_logic import SegmentView
+from app.services.analysis_verification import NEEDS_REVIEW, VERIFIED, verify_analysis
 from app.services.deadline_logic import resolve_deadline
 from app.services.document_service import BUILTIN_DIR, DocumentError
 from app.services.employee_matching_logic import DirectoryEmployee, MatchContext, match_assignee
@@ -78,12 +79,20 @@ async def stage_analyze(ctx: PipelineContext) -> None:
             select(Employee.full_name, MeetingParticipant.display_name).select_from(MeetingParticipant)
             .outerjoin(Employee, Employee.id == MeetingParticipant.employee_id)
             .where(MeetingParticipant.meeting_id == meeting.id))).all() for n in [n or g] if n]
-        meta = MeetingMeta(meeting.title, f"{start:%A} {start.day} {start:%B %Y}, timezone {tz}", participants)
+        meta = MeetingMeta(meeting.title, f"{start:%A} {start.day} {start:%B %Y}, timezone {tz}",
+                           participants, org.company_vocabulary)
         seg_ids = {s.segment_index: (s.id, s.start_time, s.end_time) for s in segments}
 
-    # The model call happens with no database transaction open.
-    result = await analyze_meeting(get_llm_client(ctx.settings), meta, views, ctx.settings.llm_max_retries)
+    # Both model calls happen with no database transaction open. The second pass is independent:
+    # every task and decision must be supported by verbatim text from its cited transcript segments.
+    llm = get_llm_client(ctx.settings)
+    result = await analyze_meeting(
+        llm, meta, views, ctx.settings.llm_max_retries,
+        max_chars=ctx.settings.llm_analysis_chunk_chars,
+        overlap_segments=ctx.settings.llm_analysis_chunk_overlap_segments,
+    )
     a = result.analysis
+    verification = await verify_analysis(llm, a, views, ctx.settings.llm_max_retries)
 
     async with ctx.sessions() as db:
         meeting = await db.get(Meeting, ctx.meeting_id)
@@ -97,8 +106,19 @@ async def stage_analyze(ctx: PipelineContext) -> None:
             db.add(MeetingTopic(meeting_id=ctx.meeting_id, position=pos, topic=t.topic, summary=t.summary))
             pos += 1
 
-        async def add_decision(kind: DecisionKind, text: str, conf: float | None, evidence: list[int], position: int) -> None:
-            dec = MeetingDecision(meeting_id=ctx.meeting_id, kind=kind, text=text, confidence=conf, position=position)
+        async def add_decision(
+            kind: DecisionKind, text: str, conf: float | None, evidence: list[int], position: int,
+            item_type: str, item_index: int,
+        ) -> None:
+            checked = verification.get(item_type, item_index)
+            status = checked.status if checked else NEEDS_REVIEW
+            reason = checked.reason if checked else "No second-pass verification result was recorded."
+            quote = " ".join(checked.quotes)[:2000] if checked else None
+            dec = MeetingDecision(
+                meeting_id=ctx.meeting_id, kind=kind, text=text, confidence=conf, position=position,
+                verification_status=status, verification_reason=reason, verification_quote=quote,
+                verification_details=checked.as_dict() if checked else {"status": NEEDS_REVIEW, "fields": {}},
+            )
             db.add(dec)
             await db.flush()
             for n in evidence:
@@ -107,19 +127,54 @@ async def stage_analyze(ctx: PipelineContext) -> None:
                     db.add(DecisionEvidence(decision_id=dec.id, segment_id=sid, start_time=st, end_time=en))
 
         for i, d in enumerate(a.decisions):
-            await add_decision(DecisionKind(d.kind), d.text, d.confidence, d.evidence_segments, i)
+            await add_decision(DecisionKind(d.kind), d.text, d.confidence, d.evidence_segments, i, "DECISION", i)
         for j, u in enumerate(a.unresolved_issues):
-            await add_decision(DecisionKind.UNRESOLVED, u.question, None, u.evidence_segments, len(a.decisions) + j)
+            await add_decision(DecisionKind.UNRESOLVED, u.question, None, u.evidence_segments,
+                               len(a.decisions) + j, "OPEN_QUESTION", j)
 
         meeting.summary = a.meeting_summary
         meeting.next_meeting_info = a.next_meeting_info
-        meeting.analysis_json = {"analysis": a.model_dump(), "warnings": result.warnings, "attempts": result.attempts}
+        meeting.analysis_json = {
+            "analysis": a.model_dump(),
+            "verification": verification.as_dict(),
+            "warnings": result.warnings,
+            "attempts": result.attempts,
+            "chunks_processed": result.chunks_processed,
+        }
+        verification_counts = {
+            "verified": sum(1 for r in verification.results if r.status == VERIFIED),
+            "needs_review": sum(1 for r in verification.results if r.status != VERIFIED),
+        }
         await audit(db, "meeting.analysed", entity_type="meeting", entity_id=meeting.id,
-                    details={"decisions": len(a.decisions), "actions": len(a.action_items), "warnings": len(result.warnings)})
+                    details={"decisions": len(a.decisions), "actions": len(a.action_items), "warnings": len(result.warnings),
+                             "llm_chunks": result.chunks_processed, "llm_attempts": result.attempts,
+                             "verification": verification_counts})
         await db.commit()
 
 
 # ---------- EXTRACTING_TASKS ----------
+def _field_status(checked: dict, name: str) -> str:
+    fields = checked.get("fields") if isinstance(checked, dict) else None
+    if isinstance(fields, dict) and isinstance(fields.get(name), dict):
+        return str(fields[name].get("status", NEEDS_REVIEW))
+    # Backwards compatibility for analyses stored before field-level verification.
+    return str(checked.get("status", NEEDS_REVIEW)) if isinstance(checked, dict) else NEEDS_REVIEW
+
+
+def _field_safe(checked: dict, name: str) -> bool:
+    return _field_status(checked, name) in {VERIFIED, "NOT_CLAIMED"}
+
+
+def _verified_assigned_by_employee_id(
+    name: str | None, checked: dict, directory: list[DirectoryEmployee], base_ctx: dict,
+) -> str | None:
+    """Resolve only an explicit, independently verified assigner claim; never infer from speakers."""
+    if not (name or "").strip() or not _field_safe(checked, "assigned_by"):
+        return None
+    result = match_assignee(name, directory, MatchContext(**base_ctx))
+    return result.employee_id if result.status == "MATCHED" else None
+
+
 def task_key(meeting_id: uuid.UUID, title: str, assignee_key: str) -> str:
     norm = " ".join("".join(c for c in title.casefold() if c.isalnum() or c.isspace()).split())
     return hashlib.sha256(f"{meeting_id}|{norm}|{assignee_key}".encode()).hexdigest()
@@ -131,6 +186,12 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
         if not meeting.analysis_json:
             raise AnalysisFailed("The meeting has not been analysed yet.")
         analysis = MeetingAnalysis.model_validate(meeting.analysis_json["analysis"])
+        verification_data = meeting.analysis_json.get("verification", {})
+        verification_rows = verification_data.get("results", []) if isinstance(verification_data, dict) else []
+        verification_by_key = {
+            (row.get("item_type"), row.get("item_index")): row
+            for row in verification_rows if isinstance(row, dict)
+        }
         segments = await _segments(db, ctx.meeting_id)
         seg_by_index = {s.segment_index: s for s in segments}
         org = await get_org_config(db, ctx.settings)
@@ -150,16 +211,60 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
                         department_id=str(meeting.department_id) if meeting.department_id else None)
 
         validated = []
+        verification_for_action: dict[int, dict] = {}
         for i, item in enumerate(analysis.action_items):
             ev = [seg_by_index[n] for n in sorted(set(item.evidence_segments)) if n in seg_by_index]
-            speakers = {str(s.employee_id) for s in ev if s.employee_id}
-            match = match_assignee(item.assignee_name, directory, MatchContext(evidence_speaker_ids=speakers, **base_ctx)) \
-                if (item.assignee_name or "").strip() else None
-            deadline = resolve_deadline(item.deadline_text, meeting_date)
+            checked = verification_by_key.get(("TASK", i), {})
+            verification_for_action[i] = checked
+
+            # Resolve an employee only if the assignee field itself passed verification.
+            assignee_safe = _field_safe(checked, "assignee")
+            match = None
+            if assignee_safe and (item.assignee_name or "").strip():
+                speakers = {str(s.employee_id) for s in ev if s.employee_id}
+                match = match_assignee(item.assignee_name, directory, MatchContext(evidence_speaker_ids=speakers, **base_ctx))
+
+            kind_safe = _field_safe(checked, "assignment_kind")
+            acceptance_safe = _field_safe(checked, "acceptance")
+            deadline_safe = _field_safe(checked, "deadline")
+            effective_kind = item.assignment_kind if kind_safe else "TENTATIVE"
+            effective_acceptance = item.accepted_by_assignee if acceptance_safe else False
+            effective_assignee = item.assignee_name if assignee_safe else None
+            deadline = resolve_deadline(item.deadline_text if deadline_safe else None, meeting_date)
             spoke_later = bool(match and match.employee_id and any(str(s.employee_id) == match.employee_id for s in ev[1:]))
-            validated.append(classify(
-                ActionInput(i, item.title, item.assignee_name, item.assignment_kind, item.accepted_by_assignee, item.confidence),
-                match, deadline, item.accepted_by_assignee or spoke_later, thresholds))
+            asr_values = [s.asr_confidence for s in ev if s.asr_confidence is not None]
+            item_asr_confidence = (sum(asr_values) / len(asr_values)) if asr_values else None
+            item_validation = classify(
+                ActionInput(i, item.title, effective_assignee, effective_kind, effective_acceptance,
+                            item.confidence, item_asr_confidence),
+                match, deadline, effective_acceptance or spoke_later, thresholds)
+
+            # Preserve a potentially valid task for manager correction when only its assignee
+            # failed verification. A verified NO_OWNER/HYPOTHETICAL candidate remains non-task/LOW.
+            if (not assignee_safe and item.assignee_name and item.assignment_kind not in {"NO_OWNER", "HYPOTHETICAL"}
+                    and _field_safe(checked, "scope") and item_validation.band == LOW):
+                item_validation.band = MEDIUM
+                item_validation.flags.append("assignee needs human review")
+
+            deadline_requires_review = bool(item.deadline_text) and (
+                not deadline_safe or deadline.needs_clarification
+            )
+
+            assignment_ready = (
+                bool(checked.get("assignment_ready", checked.get("status") == VERIFIED))
+                and not deadline_requires_review
+            )
+            if not assignment_ready and item_validation.band != LOW:
+                item_validation.band = MEDIUM
+                reason = checked.get("reason") or "One or more assignment-critical fields need human review."
+                item_validation.flags.append(f"field-level verification needs review: {reason}")
+            if not _field_safe(checked, "scope") and item_validation.band != LOW:
+                item_validation.flags.append("task scope needs human review")
+            if not deadline_safe and item.deadline_text:
+                item_validation.flags.append("the extracted deadline is not supported and must be confirmed")
+                if item_validation.band == HIGH:
+                    item_validation.band = MEDIUM
+            validated.append(item_validation)
         kept = resolve_duplicates_and_conflicts(validated)
 
         # Re-runs replace the "no owner" pending items; real tasks are never deleted or duplicated.
@@ -171,16 +276,26 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
             .where(MeetingDecision.meeting_id == meeting.id, MeetingDecision.kind == DecisionKind.UNRESOLVED))).scalars().all())
         new_tasks: list[Task] = []
         counts = {"created": 0, "skipped_existing": 0, "high": 0, "medium": 0, "low": 0,
-                  "duplicates": len(validated) - len(kept)}
+                  "verification_needs_review": 0, "duplicates": len(validated) - len(kept)}
         pos = 1000
         for v in kept:
             item = analysis.action_items[v.action.index]
             ev = [seg_by_index[n] for n in sorted(set(item.evidence_segments)) if n in seg_by_index]
+            checked = verification_for_action.get(v.action.index, {})
+            verification_status = checked.get("status", NEEDS_REVIEW)
+            if verification_status != VERIFIED:
+                counts["verification_needs_review"] += 1
             if v.band == LOW:
                 counts["low"] += 1
                 if item.assignment_kind != "HYPOTHETICAL" and not already_covered([s.id for s in ev], covered_segments):
-                    dec = MeetingDecision(meeting_id=meeting.id, kind=DecisionKind.UNRESOLVED, position=pos,
-                                          text=f"{UNOWNED_PREFIX}{item.title}", confidence=item.confidence)
+                    dec = MeetingDecision(
+                        meeting_id=meeting.id, kind=DecisionKind.UNRESOLVED, position=pos,
+                        text=f"{UNOWNED_PREFIX}{item.title}", confidence=item.confidence,
+                        verification_status=checked.get("status", NEEDS_REVIEW),
+                        verification_reason=checked.get("reason") or "This item was not promoted to a task by deterministic validation.",
+                        verification_quote=" ".join(checked.get("quotes", []))[:2000] or None,
+                        verification_details=checked,
+                    )
                     pos += 1
                     db.add(dec)
                     await db.flush()
@@ -188,28 +303,105 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
                 continue
 
             counts["high" if v.band == HIGH else "medium"] += 1
-            matched_id = v.match.employee_id if v.match and v.match.status == "MATCHED" else None
-            key = task_key(meeting.id, item.title, matched_id or (item.assignee_name or "").casefold().strip() or "none")
+            checked = verification_for_action.get(v.action.index, {})
+            assignee_safe = _field_safe(checked, "assignee")
+            deadline_safe = _field_safe(checked, "deadline")
+            priority_safe = _field_safe(checked, "priority")
+            matched_id = v.match.employee_id if v.match and v.match.status == "MATCHED" and assignee_safe else None
+            key_assignee = matched_id or (item.assignee_name or "").casefold().strip() or "none"
+            key = task_key(meeting.id, item.title, key_assignee)
             if (await db.execute(select(Task.id).where(Task.idempotency_key == key))).first():
                 counts["skipped_existing"] += 1
                 continue
 
-            assigner_id = next((s.employee_id for s in ev if s.employee_id and str(s.employee_id) != matched_id), None)
-            if assigner_id is None and (item.assigned_by_name or "").strip():
-                am = match_assignee(item.assigned_by_name, directory, MatchContext(**base_ctx))
-                assigner_id = uuid.UUID(am.employee_id) if am.status == "MATCHED" else None
+            # Never infer an assigner merely because another participant spoke in the evidence.
+            # Only persist an assigner when the model explicitly claimed one and that field passed.
+            assigner_employee_id = _verified_assigned_by_employee_id(
+                item.assigned_by_name, checked, directory, base_ctx
+            )
+            assigner_id = uuid.UUID(assigner_employee_id) if assigner_employee_id else None
 
-            status = TaskStatus.PENDING_VERIFICATION if v.band == HIGH else TaskStatus.NEEDS_CLARIFICATION
+            verification_reason = checked.get("reason")
+            verification_quotes = checked.get("quotes", [])
+            fields = checked.get("fields", {}) if isinstance(checked.get("fields"), dict) else {}
+
+            safe_priority = item.priority if priority_safe else "NORMAL"
+            raw_deadline = item.deadline_text if item.deadline_text else None
+
+            # Resolve deadline safety before determining assignment readiness.
+            deadline_needs_clarification = (
+                (not deadline_safe and bool(item.deadline_text))
+                or v.deadline.needs_clarification
+            )
+
+            safe_deadline_date = (
+                v.deadline.date
+                if deadline_safe and not v.deadline.needs_clarification
+                else None
+            )
+
+            # Calculate readiness for THIS task, not the previous loop iteration.
+            assignment_ready = (
+                bool(checked.get("assignment_ready", verification_status == VERIFIED))
+                and not deadline_needs_clarification
+            )  
+
+            # Determine initial task status only after readiness is final.
+            status = (
+                TaskStatus.PENDING_VERIFICATION
+                if v.band == HIGH and assignment_ready
+                else TaskStatus.NEEDS_CLARIFICATION
+            ) 
+
+            deadline_resolution = {
+                "status": (
+                    NEEDS_REVIEW
+                    if deadline_needs_clarification
+                    else "NOT_CLAIMED"
+                    if not raw_deadline
+                    else "RESOLVED"
+                ),
+                "raw": raw_deadline,
+                "resolved_date": (
+                safe_deadline_date.isoformat()
+                if safe_deadline_date else None
+                ),
+                "reason": (
+                    v.deadline.reason
+                    if v.deadline.needs_clarification
+                    else (
+                        fields.get("deadline", {}).get("reason")
+                        if deadline_needs_clarification
+                        and isinstance(fields.get("deadline"), dict)
+                        else None
+                    )
+                ),
+            }
+
             task = Task(
-                title=item.title, description=item.description, category=item.category, priority=TaskPriority(item.priority),
+                title=item.title, description=item.description, category=item.category, priority=TaskPriority(safe_priority),
                 status=status, meeting_id=meeting.id, project_id=meeting.project_id,
+                ai_verification_status=verification_status,
+                ai_verification_reason=verification_reason,
+                ai_verification_quote=" ".join(verification_quotes)[:2000] or None,
+                ai_verification_details={
+                    "overall_status": verification_status,
+                    "assignment_ready": assignment_ready,
+                    "fields": fields,
+                    "needs_review_fields": [name for name, value in fields.items()
+                                            if isinstance(value, dict) and value.get("status") == NEEDS_REVIEW],
+                    "deadline_resolution": deadline_resolution,
+                },
+                asr_confidence=(sum(s.asr_confidence for s in ev if s.asr_confidence is not None) /
+                               len([s for s in ev if s.asr_confidence is not None]))
+                              if any(s.asr_confidence is not None for s in ev) else None,
                 assignee_id=uuid.UUID(matched_id) if matched_id else None, assigned_by_id=assigner_id,
                 created_by_user_id=meeting.created_by_user_id,
-                deadline_date=v.deadline.date if not v.deadline.needs_clarification else None,
-                deadline_raw=item.deadline_text, deadline_needs_clarification=v.deadline.needs_clarification,
+                deadline_date=safe_deadline_date,
+                deadline_raw=raw_deadline, deadline_needs_clarification=deadline_needs_clarification,
                 llm_confidence=item.confidence, final_confidence=v.score, confidence_band=ConfidenceBand(v.band),
                 clarification_reason=v.clarification_reason if v.band == MEDIUM else None,
-                assignee_name_raw=item.assignee_name, idempotency_key=key,
+                assignee_name_raw=item.assignee_name if assignee_safe else None, idempotency_key=key,
             )
             db.add(task)
             await db.flush()

@@ -1,0 +1,873 @@
+{
+  "generated_at": "2026-11-18T18:19:13.909209+00:00",
+  "provider": "google_gemini",
+  "adapter": "openai_compatible",
+  "model": "gemini-3.1-flash-lite",
+  "note": "Lexical matching is approximate; review matched pairs and edge cases before reporting.",
+  "evaluation_notes": [
+    "Task-candidate metrics include CONFIRMED, TENTATIVE, NO_OWNER and HYPOTHETICAL action-item candidates; candidate extraction does not mean the item is eligible for automatic assignment.",
+    "Automatic-assignment eligibility is scored separately from task-candidate extraction. Production assignment also depends on verification, employee matching, confidence thresholds and conflict checks.",
+    "Assignee aliases are accepted only when explicitly listed in the human-labelled case; the scorer does not infer identity from substring matches.",
+    "Open questions are scored separately from decision rows and action-item candidates.",
+    "Verification counts describe second-pass workflow outcomes. They do not measure semantic verification precision or recall; adversarial labelled support/non-support cases are required for that claim."
+  ],
+  "aggregate": {
+    "cases": 3,
+    "task_candidates": {
+      "expected": 5,
+      "predicted": 6,
+      "correctly_matched": 5,
+      "missed": 0,
+      "invented": 1,
+      "precision": 0.8333,
+      "recall": 1.0,
+      "f1": 0.9091,
+      "assignee_accuracy": 1.0,
+      "assignee_correct": 4,
+      "assignee_evaluated": 4,
+      "deadline_accuracy": 1.0,
+      "deadline_correct": 5,
+      "deadline_evaluated": 5,
+      "assignment_kind_accuracy": 1.0,
+      "assignment_kind_correct": 5,
+      "assignment_kind_evaluated": 5,
+      "acceptance_accuracy": 1.0,
+      "acceptance_correct": 5,
+      "acceptance_evaluated": 5,
+      "automatic_assignment_eligibility_accuracy": 1.0,
+      "automatic_assignment_eligibility_correct": 5,
+      "automatic_assignment_eligibility_evaluated": 5,
+      "expected_automatic_assignment_eligible": 3,
+      "predicted_automatic_assignment_eligible": 4
+    },
+    "decisions": {
+      "expected": 6,
+      "predicted": 5,
+      "correctly_matched": 5,
+      "missed": 1,
+      "invented": 0,
+      "precision": 1.0,
+      "recall": 0.8333,
+      "f1": 0.9091,
+      "kind_accuracy": 1.0,
+      "kind_correct": 5,
+      "kind_evaluated": 5
+    },
+    "open_questions": {
+      "expected": 2,
+      "predicted": 2,
+      "correctly_matched": 2,
+      "missed": 0,
+      "invented": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0
+    },
+    "verification": {
+      "checked": 13,
+      "verified": 13,
+      "needs_review": 0,
+      "by_item_type": {
+        "DECISION": {
+          "checked": 5,
+          "verified": 5,
+          "needs_review": 0
+        },
+        "OPEN_QUESTION": {
+          "checked": 2,
+          "verified": 2,
+          "needs_review": 0
+        },
+        "TASK": {
+          "checked": 6,
+          "verified": 6,
+          "needs_review": 0
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "meeting_commitments_001",
+      "task_candidates": {
+        "expected": 3,
+        "predicted": 3,
+        "correctly_matched": 3,
+        "missed": 0,
+        "invented": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "matched_pairs": [
+          {
+            "expected_index": 1,
+            "predicted_index": 1,
+            "text_similarity": 1.0,
+            "expected_text": "Complete testing plan",
+            "predicted_text": "Complete testing plan"
+          },
+          {
+            "expected_index": 2,
+            "predicted_index": 2,
+            "text_similarity": 1.0,
+            "expected_text": "Look into backup power options",
+            "predicted_text": "Look into backup power options"
+          },
+          {
+            "expected_index": 0,
+            "predicted_index": 0,
+            "text_similarity": 0.714,
+            "expected_text": "Confirm hardware delivery",
+            "predicted_text": "Contact supplier to confirm hardware delivery"
+          }
+        ],
+        "assignee_accuracy": 1.0,
+        "assignee_correct": 2,
+        "assignee_evaluated": 2,
+        "deadline_accuracy": 1.0,
+        "deadline_correct": 3,
+        "deadline_evaluated": 3,
+        "assignment_kind_accuracy": 1.0,
+        "assignment_kind_correct": 3,
+        "assignment_kind_evaluated": 3,
+        "acceptance_accuracy": 1.0,
+        "acceptance_correct": 3,
+        "acceptance_evaluated": 3,
+        "automatic_assignment_eligibility_accuracy": 1.0,
+        "automatic_assignment_eligibility_correct": 3,
+        "automatic_assignment_eligibility_evaluated": 3,
+        "expected_automatic_assignment_eligible": 2,
+        "predicted_automatic_assignment_eligible": 2,
+        "owner_mismatches": [],
+        "deadline_mismatches": [],
+        "assignment_kind_mismatches": [],
+        "acceptance_mismatches": [],
+        "automatic_assignment_eligibility_mismatches": []
+      },
+      "decisions": {
+        "expected": 3,
+        "predicted": 2,
+        "correctly_matched": 2,
+        "missed": 1,
+        "invented": 0,
+        "precision": 1.0,
+        "recall": 0.6667,
+        "f1": 0.8,
+        "matched_pairs": [
+          {
+            "expected_index": 0,
+            "predicted_index": 1,
+            "text_similarity": 0.881,
+            "expected_text": "Testing begins after hardware delivery.",
+            "predicted_text": "Testing will begin after the hardware delivery."
+          },
+          {
+            "expected_index": 1,
+            "predicted_index": 0,
+            "text_similarity": 0.724,
+            "expected_text": "Whether to delay testing until hardware arrives or start software tests earlier.",
+            "predicted_text": "Rahul Das proposed delaying testing until hardware arrival, while Priya Sen argued for starting software tests earlier."
+          }
+        ],
+        "kind_accuracy": 1.0,
+        "kind_correct": 2,
+        "kind_evaluated": 2,
+        "kind_mismatches": []
+      },
+      "open_questions": {
+        "expected": 1,
+        "predicted": 1,
+        "correctly_matched": 1,
+        "missed": 0,
+        "invented": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "matched_pairs": [
+          {
+            "expected_index": 0,
+            "predicted_index": 0,
+            "text_similarity": 0.825,
+            "expected_text": "Who will look into backup power options?",
+            "predicted_text": "Who will investigate backup power options?"
+          }
+        ]
+      },
+      "verification": {
+        "checked": 6,
+        "verified": 6,
+        "needs_review": 0,
+        "by_item_type": {
+          "TASK": {
+            "checked": 3,
+            "verified": 3,
+            "needs_review": 0
+          },
+          "DECISION": {
+            "checked": 2,
+            "verified": 2,
+            "needs_review": 0
+          },
+          "OPEN_QUESTION": {
+            "checked": 1,
+            "verified": 1,
+            "needs_review": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "ambiguous_commitments_002",
+      "task_candidates": {
+        "expected": 1,
+        "predicted": 1,
+        "correctly_matched": 1,
+        "missed": 0,
+        "invented": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "matched_pairs": [
+          {
+            "expected_index": 0,
+            "predicted_index": 0,
+            "text_similarity": 1.0,
+            "expected_text": "Check deployment logs",
+            "predicted_text": "Check deployment logs"
+          }
+        ],
+        "assignee_accuracy": 1.0,
+        "assignee_correct": 1,
+        "assignee_evaluated": 1,
+        "deadline_accuracy": 1.0,
+        "deadline_correct": 1,
+        "deadline_evaluated": 1,
+        "assignment_kind_accuracy": 1.0,
+        "assignment_kind_correct": 1,
+        "assignment_kind_evaluated": 1,
+        "acceptance_accuracy": 1.0,
+        "acceptance_correct": 1,
+        "acceptance_evaluated": 1,
+        "automatic_assignment_eligibility_accuracy": 1.0,
+        "automatic_assignment_eligibility_correct": 1,
+        "automatic_assignment_eligibility_evaluated": 1,
+        "expected_automatic_assignment_eligible": 0,
+        "predicted_automatic_assignment_eligible": 0,
+        "owner_mismatches": [],
+        "deadline_mismatches": [],
+        "assignment_kind_mismatches": [],
+        "acceptance_mismatches": [],
+        "automatic_assignment_eligibility_mismatches": []
+      },
+      "decisions": {
+        "expected": 2,
+        "predicted": 2,
+        "correctly_matched": 2,
+        "missed": 0,
+        "invented": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "matched_pairs": [
+          {
+            "expected_index": 1,
+            "predicted_index": 1,
+            "text_similarity": 0.925,
+            "expected_text": "The release date has not been decided.",
+            "predicted_text": "The final release date has not been decided."
+          },
+          {
+            "expected_index": 0,
+            "predicted_index": 0,
+            "text_similarity": 0.588,
+            "expected_text": "Moving the release to Friday was suggested but not approved.",
+            "predicted_text": "Move the release to Friday."
+          }
+        ],
+        "kind_accuracy": 1.0,
+        "kind_correct": 2,
+        "kind_evaluated": 2,
+        "kind_mismatches": []
+      },
+      "open_questions": {
+        "expected": 1,
+        "predicted": 1,
+        "correctly_matched": 1,
+        "missed": 0,
+        "invented": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "matched_pairs": [
+          {
+            "expected_index": 0,
+            "predicted_index": 0,
+            "text_similarity": 0.892,
+            "expected_text": "What will be the final release date?",
+            "predicted_text": "What is the final release date?"
+          }
+        ]
+      },
+      "verification": {
+        "checked": 4,
+        "verified": 4,
+        "needs_review": 0,
+        "by_item_type": {
+          "TASK": {
+            "checked": 1,
+            "verified": 1,
+            "needs_review": 0
+          },
+          "DECISION": {
+            "checked": 2,
+            "verified": 2,
+            "needs_review": 0
+          },
+          "OPEN_QUESTION": {
+            "checked": 1,
+            "verified": 1,
+            "needs_review": 0
+          }
+        }
+      }
+    },
+    {
+      "case_id": "hinglish_vocabulary_003",
+      "task_candidates": {
+        "expected": 1,
+        "predicted": 2,
+        "correctly_matched": 1,
+        "missed": 0,
+        "invented": 1,
+        "precision": 0.5,
+        "recall": 1.0,
+        "f1": 0.6667,
+        "matched_pairs": [
+          {
+            "expected_index": 0,
+            "predicted_index": 0,
+            "text_similarity": 0.733,
+            "expected_text": "Flash the firmware and complete the boot test",
+            "predicted_text": "Flash firmware and complete boot test for PCB revision B"
+          }
+        ],
+        "assignee_accuracy": 1.0,
+        "assignee_correct": 1,
+        "assignee_evaluated": 1,
+        "deadline_accuracy": 1.0,
+        "deadline_correct": 1,
+        "deadline_evaluated": 1,
+        "assignment_kind_accuracy": 1.0,
+        "assignment_kind_correct": 1,
+        "assignment_kind_evaluated": 1,
+        "acceptance_accuracy": 1.0,
+        "acceptance_correct": 1,
+        "acceptance_evaluated": 1,
+        "automatic_assignment_eligibility_accuracy": 1.0,
+        "automatic_assignment_eligibility_correct": 1,
+        "automatic_assignment_eligibility_evaluated": 1,
+        "expected_automatic_assignment_eligible": 1,
+        "predicted_automatic_assignment_eligible": 2,
+        "owner_mismatches": [],
+        "deadline_mismatches": [],
+        "assignment_kind_mismatches": [],
+        "acceptance_mismatches": [],
+        "automatic_assignment_eligibility_mismatches": []
+      },
+      "decisions": {
+        "expected": 1,
+        "predicted": 1,
+        "correctly_matched": 1,
+        "missed": 0,
+        "invented": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "matched_pairs": [
+          {
+            "expected_index": 0,
+            "predicted_index": 0,
+            "text_similarity": 0.688,
+            "expected_text": "PCB revision B is approved for validation after the boot test.",
+            "predicted_text": "Revision B is approved for validation contingent upon the successful completion of the boot test."
+          }
+        ],
+        "kind_accuracy": 1.0,
+        "kind_correct": 1,
+        "kind_evaluated": 1,
+        "kind_mismatches": []
+      },
+      "open_questions": {
+        "expected": 0,
+        "predicted": 0,
+        "correctly_matched": 0,
+        "missed": 0,
+        "invented": 0,
+        "precision": null,
+        "recall": null,
+        "f1": null,
+        "matched_pairs": []
+      },
+      "verification": {
+        "checked": 3,
+        "verified": 3,
+        "needs_review": 0,
+        "by_item_type": {
+          "TASK": {
+            "checked": 2,
+            "verified": 2,
+            "needs_review": 0
+          },
+          "DECISION": {
+            "checked": 1,
+            "verified": 1,
+            "needs_review": 0
+          }
+        }
+      }
+    }
+  ],
+  "raw_results": [
+    {
+      "case_id": "meeting_commitments_001",
+      "analysis": {
+        "meeting_summary": "The team discussed the status of hardware delivery, the testing schedule, and backup power requirements. It was decided that testing will commence only after the hardware arrives, despite a disagreement regarding starting software tests earlier.",
+        "topics": [
+          {
+            "topic": "Hardware delivery status",
+            "summary": null
+          },
+          {
+            "topic": "Testing schedule",
+            "summary": null
+          },
+          {
+            "topic": "Backup power options",
+            "summary": null
+          }
+        ],
+        "agenda_items": [],
+        "discussion_points": [
+          {
+            "point": "Hardware delivery is currently pending from the supplier.",
+            "evidence_segments": [
+              1
+            ]
+          },
+          {
+            "point": "Rahul Das will contact the supplier to confirm delivery.",
+            "evidence_segments": [
+              2,
+              3
+            ]
+          },
+          {
+            "point": "Priya Sen will complete the testing plan.",
+            "evidence_segments": [
+              4,
+              5
+            ]
+          },
+          {
+            "point": "There is a need to investigate backup power options.",
+            "evidence_segments": [
+              6
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "kind": "DISAGREEMENT",
+            "text": "Rahul Das proposed delaying testing until hardware arrival, while Priya Sen argued for starting software tests earlier.",
+            "confidence": 1.0,
+            "evidence_segments": [
+              7,
+              8
+            ]
+          },
+          {
+            "kind": "CONFIRMED",
+            "text": "Testing will begin after the hardware delivery.",
+            "confidence": 1.0,
+            "evidence_segments": [
+              9
+            ]
+          }
+        ],
+        "unresolved_issues": [
+          {
+            "question": "Who will investigate backup power options?",
+            "evidence_segments": [
+              6
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "title": "Contact supplier to confirm hardware delivery",
+            "description": null,
+            "assignee_name": "Rahul Das",
+            "assigned_by_name": "Anita Sharma",
+            "deadline_text": "by Thursday",
+            "priority": "NORMAL",
+            "category": null,
+            "assignment_kind": "CONFIRMED",
+            "accepted_by_assignee": true,
+            "confidence": 1.0,
+            "evidence_segments": [
+              2,
+              3
+            ],
+            "resolved_deadline_date": "2026-11-19",
+            "deadline_needs_clarification": false
+          },
+          {
+            "title": "Complete testing plan",
+            "description": null,
+            "assignee_name": "Priya Sen",
+            "assigned_by_name": "Anita Sharma",
+            "deadline_text": "by Friday",
+            "priority": "NORMAL",
+            "category": null,
+            "assignment_kind": "CONFIRMED",
+            "accepted_by_assignee": true,
+            "confidence": 1.0,
+            "evidence_segments": [
+              4,
+              5
+            ],
+            "resolved_deadline_date": "2026-11-20",
+            "deadline_needs_clarification": false
+          },
+          {
+            "title": "Look into backup power options",
+            "description": null,
+            "assignee_name": null,
+            "assigned_by_name": null,
+            "deadline_text": null,
+            "priority": "NORMAL",
+            "category": null,
+            "assignment_kind": "NO_OWNER",
+            "accepted_by_assignee": false,
+            "confidence": 1.0,
+            "evidence_segments": [
+              6
+            ],
+            "resolved_deadline_date": null,
+            "deadline_needs_clarification": false
+          }
+        ],
+        "next_meeting_info": null
+      },
+      "verification": {
+        "attempts": 1,
+        "results": [
+          {
+            "item_type": "TASK",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "Rahul, please contact the supplier and confirm the hardware delivery by Thursday.",
+              "Sure, I will handle that."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "TASK",
+            "item_index": 1,
+            "status": "VERIFIED",
+            "quotes": [
+              "Priya, can you complete the testing plan by Friday?",
+              "Yes, I'll have the testing plan ready by Friday."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "TASK",
+            "item_index": 2,
+            "status": "VERIFIED",
+            "quotes": [
+              "Someone should also look into backup power options."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "DECISION",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "I think we should delay testing until the hardware arrives.",
+              "I disagree, we can start the software tests earlier."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "DECISION",
+            "item_index": 1,
+            "status": "VERIFIED",
+            "quotes": [
+              "Fine, let's decide: testing begins after hardware delivery."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "OPEN_QUESTION",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "Someone should also look into backup power options."
+            ],
+            "reason": null
+          }
+        ]
+      },
+      "analysis_attempts": 1,
+      "chunks_processed": 1,
+      "analysis_warnings": []
+    },
+    {
+      "case_id": "ambiguous_commitments_002",
+      "analysis": {
+        "meeting_summary": "Maya Roy and Arjun Bose discussed the release checklist, deployment logs, and the potential rescheduling of the release date.",
+        "topics": [
+          {
+            "topic": "Release checklist",
+            "summary": "Preparation of the release checklist."
+          },
+          {
+            "topic": "Deployment logs",
+            "summary": "Reviewing the deployment logs."
+          },
+          {
+            "topic": "Release date",
+            "summary": "Discussion on potentially moving the release to Friday."
+          }
+        ],
+        "agenda_items": [],
+        "discussion_points": [
+          {
+            "point": "Maya Roy initiated the need to prepare the release checklist.",
+            "evidence_segments": [
+              0
+            ]
+          },
+          {
+            "point": "Maya Roy requested Arjun Bose to check the deployment logs.",
+            "evidence_segments": [
+              1
+            ]
+          },
+          {
+            "point": "Arjun Bose provided a noncommittal response regarding checking the deployment logs.",
+            "evidence_segments": [
+              2
+            ]
+          },
+          {
+            "point": "Maya Roy suggested moving the release to Friday as a tentative idea.",
+            "evidence_segments": [
+              3
+            ]
+          },
+          {
+            "point": "Arjun Bose confirmed that no final decision has been made regarding the release date.",
+            "evidence_segments": [
+              4
+            ]
+          }
+        ],
+        "decisions": [
+          {
+            "kind": "PROPOSED",
+            "text": "Move the release to Friday.",
+            "confidence": 1.0,
+            "evidence_segments": [
+              3
+            ]
+          },
+          {
+            "kind": "UNRESOLVED",
+            "text": "The final release date has not been decided.",
+            "confidence": 1.0,
+            "evidence_segments": [
+              4
+            ]
+          }
+        ],
+        "unresolved_issues": [
+          {
+            "question": "What is the final release date?",
+            "evidence_segments": [
+              4
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "title": "Check deployment logs",
+            "description": null,
+            "assignee_name": "Arjun Bose",
+            "assigned_by_name": "Maya Roy",
+            "deadline_text": null,
+            "priority": "NORMAL",
+            "category": null,
+            "assignment_kind": "TENTATIVE",
+            "accepted_by_assignee": false,
+            "confidence": 1.0,
+            "evidence_segments": [
+              1,
+              2
+            ],
+            "resolved_deadline_date": null,
+            "deadline_needs_clarification": false
+          }
+        ],
+        "next_meeting_info": null
+      },
+      "verification": {
+        "attempts": 1,
+        "results": [
+          {
+            "item_type": "TASK",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "Arjun, could you maybe check the deployment logs?",
+              "I'll see whether I can get to it."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "DECISION",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "Perhaps we should move the release to Friday, but this is only an idea for now."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "DECISION",
+            "item_index": 1,
+            "status": "VERIFIED",
+            "quotes": [
+              "No final decision has been made on the release date."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "OPEN_QUESTION",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "No final decision has been made on the release date."
+            ],
+            "reason": null
+          }
+        ]
+      },
+      "analysis_attempts": 1,
+      "chunks_processed": 1,
+      "analysis_warnings": []
+    },
+    {
+      "case_id": "hinglish_vocabulary_003",
+      "analysis": {
+        "meeting_summary": "Neha Gupta and Kabir Mehta discussed the status of the PCB revision B, which requires firmware flashing and a boot test. Kabir committed to completing these tasks and sharing results by tomorrow afternoon, after which the revision will be considered approved for validation.",
+        "topics": [
+          {
+            "topic": "PCB revision B validation",
+            "summary": null
+          }
+        ],
+        "agenda_items": [],
+        "discussion_points": [],
+        "decisions": [
+          {
+            "kind": "CONFIRMED",
+            "text": "Revision B is approved for validation contingent upon the successful completion of the boot test.",
+            "confidence": 1.0,
+            "evidence_segments": [
+              3
+            ]
+          }
+        ],
+        "unresolved_issues": [],
+        "action_items": [
+          {
+            "title": "Flash firmware and complete boot test for PCB revision B",
+            "description": null,
+            "assignee_name": "Kabir Mehta",
+            "assigned_by_name": "Neha Gupta",
+            "deadline_text": "by tomorrow",
+            "priority": "NORMAL",
+            "category": null,
+            "assignment_kind": "CONFIRMED",
+            "accepted_by_assignee": true,
+            "confidence": 1.0,
+            "evidence_segments": [
+              1,
+              2
+            ],
+            "resolved_deadline_date": "2026-11-19",
+            "deadline_needs_clarification": false
+          },
+          {
+            "title": "Share boot test results",
+            "description": null,
+            "assignee_name": "Kabir Mehta",
+            "assigned_by_name": null,
+            "deadline_text": "Tomorrow afternoon",
+            "priority": "NORMAL",
+            "category": null,
+            "assignment_kind": "CONFIRMED",
+            "accepted_by_assignee": true,
+            "confidence": 1.0,
+            "evidence_segments": [
+              2
+            ],
+            "resolved_deadline_date": "2026-11-19",
+            "deadline_needs_clarification": false
+          }
+        ],
+        "next_meeting_info": null
+      },
+      "verification": {
+        "attempts": 1,
+        "results": [
+          {
+            "item_type": "TASK",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "Kabir, please firmware flash karke boot test complete karna by tomorrow.",
+              "Haan, main kar dunga."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "TASK",
+            "item_index": 1,
+            "status": "VERIFIED",
+            "quotes": [
+              "Tomorrow afternoon tak results share kar dunga."
+            ],
+            "reason": null
+          },
+          {
+            "item_type": "DECISION",
+            "item_index": 0,
+            "status": "VERIFIED",
+            "quotes": [
+              "Okay, revision B ko validation ke liye approved maan lete hain after the boot test."
+            ],
+            "reason": null
+          }
+        ]
+      },
+      "analysis_attempts": 1,
+      "chunks_processed": 1,
+      "analysis_warnings": []
+    }
+  ]
+}

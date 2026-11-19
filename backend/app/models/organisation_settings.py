@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Float, Integer, String
+from sqlalchemy import Boolean, Float, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,3 +21,4 @@ class OrganisationSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     mom_formats: Mapped[list[str]] = mapped_column(JSONB, default=lambda: ["PDF", "DOCX", "HTML"])
     mom_template: Mapped[str] = mapped_column(String(100), default="default")
     data_retention_days: Mapped[int | None] = mapped_column(Integer)
+    company_vocabulary: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))

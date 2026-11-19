@@ -1,3 +1,4 @@
+import datetime as dt
 import uuid
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -52,3 +53,10 @@ class ImportResult(BaseModel):
     updated: int
     skipped: int
     errors: list[ImportRowError]
+
+
+class VoiceProfileConsentRead(BaseModel):
+    consent_given: bool
+    consent_at: dt.datetime | None = None
+    enrolled: bool = False
+    message: str

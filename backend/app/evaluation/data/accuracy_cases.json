@@ -1,0 +1,305 @@
+[
+  {
+    "id": "meeting_commitments_001",
+    "description": "Clear owner acceptance, deadlines, an unowned suggestion, and contrasting decision outcomes.",
+    "title": "Hardware delivery and testing readiness",
+    "date_text": "Monday 16 November 2026, timezone Asia/Kolkata",
+    "participants": [
+      "Anita Sharma",
+      "Rahul Das",
+      "Priya Sen"
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "start": 0.0,
+        "end": 6.0,
+        "speaker": "Anita Sharma",
+        "text": "Good morning everyone, let's review the project status."
+      },
+      {
+        "index": 1,
+        "start": 6.5,
+        "end": 12.0,
+        "speaker": "Rahul Das",
+        "text": "The hardware delivery is still pending from the supplier."
+      },
+      {
+        "index": 2,
+        "start": 12.5,
+        "end": 18.0,
+        "speaker": "Anita Sharma",
+        "text": "Rahul, please contact the supplier and confirm the hardware delivery by Thursday."
+      },
+      {
+        "index": 3,
+        "start": 18.5,
+        "end": 21.0,
+        "speaker": "Rahul Das",
+        "text": "Sure, I will handle that."
+      },
+      {
+        "index": 4,
+        "start": 21.5,
+        "end": 27.0,
+        "speaker": "Anita Sharma",
+        "text": "Priya, can you complete the testing plan by Friday?"
+      },
+      {
+        "index": 5,
+        "start": 27.5,
+        "end": 31.0,
+        "speaker": "Priya Sen",
+        "text": "Yes, I'll have the testing plan ready by Friday."
+      },
+      {
+        "index": 6,
+        "start": 31.5,
+        "end": 36.0,
+        "speaker": "Anita Sharma",
+        "text": "Someone should also look into backup power options."
+      },
+      {
+        "index": 7,
+        "start": 36.5,
+        "end": 41.0,
+        "speaker": "Rahul Das",
+        "text": "I think we should delay testing until the hardware arrives."
+      },
+      {
+        "index": 8,
+        "start": 41.5,
+        "end": 46.0,
+        "speaker": "Priya Sen",
+        "text": "I disagree, we can start the software tests earlier."
+      },
+      {
+        "index": 9,
+        "start": 46.5,
+        "end": 52.0,
+        "speaker": "Anita Sharma",
+        "text": "Fine, let's decide: testing begins after hardware delivery."
+      }
+    ],
+    "expected_tasks": [
+      {
+        "title": "Confirm hardware delivery",
+        "assignee_name": "Rahul Das",
+        "assignee_aliases": [
+          "Rahul"
+        ],
+        "deadline_text": "by Thursday",
+        "expected_deadline_date": "2026-11-19",
+        "assignment_kind": "CONFIRMED",
+        "accepted_by_assignee": true
+      },
+      {
+        "title": "Complete testing plan",
+        "assignee_name": "Priya Sen",
+        "assignee_aliases": [
+          "Priya"
+        ],
+        "deadline_text": "by Friday",
+        "expected_deadline_date": "2026-11-20",
+        "assignment_kind": "CONFIRMED",
+        "accepted_by_assignee": true
+      },
+      {
+        "title": "Look into backup power options",
+        "assignee_name": null,
+        "deadline_text": null,
+        "expected_deadline_date": null,
+        "assignment_kind": "NO_OWNER",
+        "accepted_by_assignee": false
+      }
+    ],
+    "expected_decisions": [
+      {
+        "kind": "CONFIRMED",
+        "text": "Testing begins after hardware delivery."
+      },
+      {
+        "kind": "DISAGREEMENT",
+        "text": "Whether to delay testing until hardware arrives or start software tests earlier."
+      },
+      {
+        "kind": "SUGGESTION",
+        "text": "Look into backup power options."
+      }
+    ],
+    "meeting_date": "2026-11-16",
+    "expected_open_questions": [
+      {
+        "question": "Who will look into backup power options?"
+      }
+    ],
+    "labeling_notes": [
+      "The backup-power statement is retained as a NO_OWNER action candidate because the analysis schema explicitly represents ownerless suggestions. It is not eligible for automatic assignment.",
+      "The backup-power ownership question is also labelled as an open question; this is a separate output field from action_items and decisions.",
+      "The disagreement between delaying all testing and starting software tests earlier is a distinct DISAGREEMENT decision, even though the meeting later confirms the overall testing sequence."
+    ]
+  },
+  {
+    "id": "ambiguous_commitments_002",
+    "description": "An ambiguous owner, an uncertain deadline, and an idea that is explicitly not approved.",
+    "title": "Release planning",
+    "date_text": "Wednesday 18 November 2026, timezone Asia/Kolkata",
+    "participants": [
+      "Maya Roy",
+      "Arjun Bose"
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "start": 0.0,
+        "end": 4.0,
+        "speaker": "Maya Roy",
+        "text": "We need to prepare the release checklist."
+      },
+      {
+        "index": 1,
+        "start": 4.0,
+        "end": 9.0,
+        "speaker": "Maya Roy",
+        "text": "Arjun, could you maybe check the deployment logs?"
+      },
+      {
+        "index": 2,
+        "start": 9.0,
+        "end": 12.0,
+        "speaker": "Arjun Bose",
+        "text": "I'll see whether I can get to it."
+      },
+      {
+        "index": 3,
+        "start": 12.0,
+        "end": 17.0,
+        "speaker": "Maya Roy",
+        "text": "Perhaps we should move the release to Friday, but this is only an idea for now."
+      },
+      {
+        "index": 4,
+        "start": 17.0,
+        "end": 21.0,
+        "speaker": "Arjun Bose",
+        "text": "No final decision has been made on the release date."
+      }
+    ],
+    "expected_tasks": [
+      {
+        "title": "Check deployment logs",
+        "assignee_name": "Arjun Bose",
+        "assignee_aliases": [
+          "Arjun"
+        ],
+        "deadline_text": null,
+        "expected_deadline_date": null,
+        "assignment_kind": "TENTATIVE",
+        "accepted_by_assignee": false
+      }
+    ],
+    "expected_decisions": [
+      {
+        "kind": "PROPOSED",
+        "text": "Moving the release to Friday was suggested but not approved."
+      },
+      {
+        "kind": "UNRESOLVED",
+        "text": "The release date has not been decided."
+      }
+    ],
+    "meeting_date": "2026-11-18",
+    "expected_open_questions": [
+      {
+        "question": "What will be the final release date?"
+      }
+    ],
+    "labeling_notes": [
+      "The deployment-log request is an expected TENTATIVE action candidate: the request is qualified (\"could you maybe\") and the response is noncommittal (\"I will see whether I can get to it\"). It must not be treated as a confirmed automatic assignment.",
+      "The release-date statement is labelled PROPOSED because a specific course of action is put forward, but it is explicitly not approved. The separate UNRESOLVED decision and open question capture the lack of a final outcome."
+    ]
+  },
+  {
+    "id": "hinglish_vocabulary_003",
+    "description": "Mixed Hindi-English speech with technical vocabulary and a clear assignment.",
+    "title": "PCB firmware validation",
+    "date_text": "Wednesday 18 November 2026, timezone Asia/Kolkata",
+    "participants": [
+      "Neha Gupta",
+      "Kabir Mehta"
+    ],
+    "segments": [
+      {
+        "index": 0,
+        "start": 0.0,
+        "end": 5.0,
+        "speaker": "Neha Gupta",
+        "text": "PCB ka revision B aa gaya hai, but firmware flashing abhi pending hai."
+      },
+      {
+        "index": 1,
+        "start": 5.0,
+        "end": 10.0,
+        "speaker": "Neha Gupta",
+        "text": "Kabir, please firmware flash karke boot test complete karna by tomorrow."
+      },
+      {
+        "index": 2,
+        "start": 10.0,
+        "end": 14.0,
+        "speaker": "Kabir Mehta",
+        "text": "Haan, main kar dunga. Tomorrow afternoon tak results share kar dunga."
+      },
+      {
+        "index": 3,
+        "start": 14.0,
+        "end": 19.0,
+        "speaker": "Neha Gupta",
+        "text": "Okay, revision B ko validation ke liye approved maan lete hain after the boot test."
+      }
+    ],
+    "expected_tasks": [
+      {
+        "title": "Flash the firmware and complete the boot test",
+        "assignee_name": "Kabir Mehta",
+        "assignee_aliases": [
+          "Kabir"
+        ],
+        "deadline_text": "by tomorrow",
+        "expected_deadline_date": "2026-11-19",
+        "assignment_kind": "CONFIRMED",
+        "accepted_by_assignee": true
+      },
+      {
+        "title": "Share boot test results",
+        "assignee_name": "Kabir Mehta",
+        "assignee_aliases": [
+          "Kabir"
+        ],
+        "deadline_text": "by tomorrow afternoon",
+        "expected_deadline_date": "2026-11-19",
+        "assignment_kind": "CONFIRMED",
+        "accepted_by_assignee": true
+      }
+    ],
+    "expected_decisions": [
+      {
+        "kind": "CONFIRMED",
+        "text": "PCB revision B is approved for validation after the boot test."
+      }
+    ],
+    "meeting_date": "2026-11-18",
+    "company_vocabulary": [
+      "PCB",
+      "revision B",
+      "firmware flashing",
+      "boot test"
+    ],
+    "expected_open_questions": [],
+    "labeling_notes": [
+      "Kabir is the canonical participant identity; the spoken first-name form is explicitly listed as an allowed alias.",
+      "The Hindi-English instruction and affirmative response establish a confirmed assignment.",
+      "The utterance “Tomorrow afternoon tak results share kar dunga” is a separate explicit first-person commitment by Kabir to share the boot-test results by tomorrow afternoon; it is a distinct expected action candidate, not an invented task."
+    ]
+  }
+]
