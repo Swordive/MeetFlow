@@ -1,7 +1,8 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
-    admin, auth, decisions, departments, employees, health, integrations, live, meetings, notifications, projects, tasks, users,
+    admin, auth, dashboard, decisions, departments, employees, events, health, history, integrations, live, meetings, notifications,
+    projects, public, search, tasks, users,
 )
 
 api_router = APIRouter()
@@ -18,4 +19,9 @@ api_router.include_router(tasks.router)
 api_router.include_router(notifications.router)
 api_router.include_router(admin.router)
 api_router.include_router(integrations.router)
-# Stage 6: dashboard and analytics, history search
+# Stage 7: product APIs
+api_router.include_router(search.router)
+api_router.include_router(history.router)
+api_router.include_router(dashboard.router)
+api_router.include_router(public.router)
+api_router.include_router(events.router)

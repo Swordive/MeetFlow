@@ -19,6 +19,7 @@ class AssignmentEmail:
     dashboard_url: str
     assigned_by_name: str | None = None
     organisation: str = ""
+    ack_url: str | None = None  # one-click acknowledge link (optional)
 
 
 @dataclass
@@ -38,14 +39,16 @@ def _first_name(full_name: str) -> str:
     return (full_name or "").strip().split(" ")[0] or "there"
 
 
-def _wrap(title: str, rows: list[tuple[str, str]], intro: str, link: str, excerpt: str | None = None) -> str:
+def _wrap(title: str, rows: list[tuple[str, str]], intro: str, link: str, excerpt: str | None = None, ack_link: str | None = None) -> str:
     cells = "".join(
         f'<tr><td style="padding:4px 12px 4px 0;color:#5b6675;vertical-align:top">{escape(k)}</td>'
         f'<td style="padding:4px 0">{escape(v)}</td></tr>' for k, v in rows)
     quote = (f'<blockquote style="margin:12px 0;padding:8px 12px;border-left:3px solid #c5ccd6;color:#3b4552">{escape(excerpt)}</blockquote>'
              if excerpt else "")
+    ack = (f'<p><a href="{escape(ack_link, quote=True)}" style="display:inline-block;padding:8px 16px;background:#1f6feb;color:#fff;'
+           f'text-decoration:none;border-radius:6px">Acknowledge this task</a></p>') if ack_link else ""
     return (f'<div style="font-family:system-ui,Segoe UI,Arial,sans-serif;font-size:14px;color:#1b2430;max-width:640px">'
-            f'<p>{escape(intro)}</p><table style="border-collapse:collapse">{cells}</table>{quote}'
+            f'<p>{escape(intro)}</p><table style="border-collapse:collapse">{cells}</table>{quote}{ack}'
             f'<p><a href="{escape(link, quote=True)}">Open your task dashboard</a></p></div>')
 
 
@@ -63,9 +66,13 @@ def build_assignment_email(d: AssignmentEmail) -> tuple[str, str, str]:
     text += [f"{k}: {v}" for k, v in rows]
     if d.excerpt:
         text += ["", "From the discussion:", f'  "{d.excerpt}"']
-    text += ["", f"Please acknowledge receipt through your task dashboard: {d.dashboard_url}", "", "Regards,",
-             d.organisation or "Project Meeting Assistant"]
-    return subject, "\n".join(text), _wrap(subject, rows, intro, d.dashboard_url, d.excerpt)
+    text += [""]
+    if d.ack_url:
+        text += [f"Acknowledge receipt with one click: {d.ack_url}", f"Or open your task dashboard: {d.dashboard_url}"]
+    else:
+        text += [f"Please acknowledge receipt through your task dashboard: {d.dashboard_url}"]
+    text += ["", "Regards,", d.organisation or "Project Meeting Assistant"]
+    return subject, "\n".join(text), _wrap(subject, rows, intro, d.dashboard_url, d.excerpt, d.ack_url)
 
 
 def _when(kind: str, offset_hours: int) -> str:

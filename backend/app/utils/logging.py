@@ -14,8 +14,8 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
-        for key in ("meeting_id", "task_id", "job_id", "stage"):
-            if hasattr(record, key):
+        for key in ("meeting_id", "task_id", "job_id", "stage", "request_id"):
+            if getattr(record, key, None) is not None:
                 payload[key] = getattr(record, key)
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
@@ -29,6 +29,9 @@ def configure_logging(settings: Settings) -> None:
         if settings.log_json
         else logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     )
+    from app.utils.request_context import RequestIdFilter
+
+    handler.addFilter(RequestIdFilter())
     root = logging.getLogger()
     root.handlers = [handler]
     root.setLevel(settings.log_level.upper())

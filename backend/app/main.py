@@ -1,14 +1,14 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.config import get_settings
 from app.database import engine
-from app.services.errors import ServiceError
+from app.api.error_handlers import register_exception_handlers
+from app.utils.request_context import RequestIdMiddleware
 from app.utils.logging import configure_logging
 
 settings = get_settings()
@@ -34,18 +34,18 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins,
+    allow_origins=settings.cors_origin_list,  # a list: the raw comma-separated string would be matched by substring
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],  # so browser code can read it and quote it in bug reports
 )
+app.add_middleware(RequestIdMiddleware)  # added last = outermost: every response, including CORS and error replies, gets an id
 
 app.include_router(api_router, prefix=settings.api_v1_prefix)
 
 
-@app.exception_handler(ServiceError)
-async def service_error_handler(_: Request, exc: ServiceError) -> JSONResponse:
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+register_exception_handlers(app)
 
 
 @app.get("/health", tags=["health"])

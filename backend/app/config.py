@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     microsoft_redirect_uri: str = ""
     token_encryption_key: str = ""
 
+    # Stage 7
+    ack_link_ttl_days: int = 14  # how long the one-click acknowledge link in an assignment e-mail works
+    ack_links_enabled: bool = True
+
     # Storage
     storage_type: str = "local"
     storage_path: str = "./storage"

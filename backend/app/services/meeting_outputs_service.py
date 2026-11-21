@@ -96,3 +96,5 @@ async def get_document_file(db: AsyncSession, meeting: Meeting, fmt: DocumentFor
         raise ServiceError(404, f"No {fmt.value} minutes have been generated for this meeting yet.")
     name = f"{safe_filename('Minutes - ' + meeting.title)}.{EXTENSIONS[fmt.value]}"
     return storage.local_path(doc.storage_key), name, MEDIA_TYPES[fmt.value]
+
+decision_reads = _decision_reads  # public alias used by the search service

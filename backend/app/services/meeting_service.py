@@ -22,6 +22,7 @@ from app.services import audio_service
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
 from app.services.pipeline_service import IN_PROGRESS, PROGRESS, STAGE_ORDER, resolve_start_stage
+from app.utils.events import publish_meeting_event
 from app.utils.storage import FileTooLarge, StorageError, get_storage
 from app.utils.validators import safe_filename, validate_audio_upload
 
@@ -342,6 +343,7 @@ async def start_processing(
         await db.commit()
         raise ServiceError(503, "The job queue is unavailable. Nothing was started; please retry shortly.") from None
     await db.refresh(meeting)
+    await publish_meeting_event(meeting.id, {"type": "meeting.status", "status": "QUEUED", "progress_percent": PROGRESS.get(ProcessingStatus.QUEUED, 0)})
     return meeting, start
 
 

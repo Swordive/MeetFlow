@@ -29,6 +29,7 @@ from app.services.email_templates import AssignmentEmail, NOT_SPECIFIED, build_a
 from app.services.mom_context import format_day, format_when
 from app.services.notification_service import notify
 from app.services.org_settings_service import get_org_config
+from app.utils.ack_token import AckTokenError, create_ack_token
 
 log = logging.getLogger(__name__)
 
@@ -96,13 +97,19 @@ async def dispatch_assignment(
         assigner = await db.get(Employee, task.assigned_by_id) if task.assigned_by_id else None
         excerpts = (await db.execute(select(TaskEvidence.excerpt).where(TaskEvidence.task_id == task.id, TaskEvidence.excerpt.is_not(None))
                                      .order_by(TaskEvidence.start_time).limit(3))).scalars().all()
+        ack_url = None
+        if settings.ack_links_enabled:
+            try:
+                ack_url = f"{settings.frontend_base_url}/acknowledge?token={create_ack_token(settings.jwt_secret_key, task.id, emp.id, settings.ack_link_ttl_days)}"
+            except AckTokenError:
+                log.warning("no acknowledge link in the e-mail: JWT_SECRET_KEY is not configured")
         subject, text, html = build_assignment_email(AssignmentEmail(
             employee_name=emp.full_name, task_title=task.title, description=task.description, deadline_text=deadline_text(task),
             priority=task.priority.value, project_name=project.name if project else None,
             meeting_title=meeting.title if meeting else "a manager-created task",
             meeting_date_text=format_when(meeting.scheduled_start, meeting.timezone or org.timezone) if meeting else NOT_SPECIFIED,
             excerpt=" / ".join(excerpts)[:600] or None, dashboard_url=f"{settings.frontend_base_url}/tasks/{task.id}",
-            assigned_by_name=assigner.full_name if assigner else None, organisation=org.organisation_name))
+            assigned_by_name=assigner.full_name if assigner else None, organisation=org.organisation_name, ack_url=ack_url))
         subject = clean_header(subject)
         previous = (await db.execute(select(func.count()).select_from(TaskAssignment).where(TaskAssignment.task_id == task.id))).scalar_one()
         key = f"assign:{task.id}:{emp.id}:{previous}"

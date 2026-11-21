@@ -14,8 +14,9 @@ from app.schemas.meeting import (
     ProcessAccepted, ProcessRequest,
 )
 from app.schemas.outputs import DecisionRead, MoMResponse, TaskRead
+from app.schemas.stage7 import SegmentCorrectionHistoryItem, SegmentCorrectionRequest, SegmentCorrectionResult
 from app.schemas.transcript import SegmentRead, SpeakerCorrection, SpeakerRead
-from app.services import analysis_feedback_service, meeting_outputs_service, meeting_service
+from app.services import analysis_feedback_service, meeting_outputs_service, meeting_service, transcript_service
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
 
@@ -117,6 +118,27 @@ async def get_transcript(
     items, total = await meeting_service.list_segments(
         db, meeting.id, (page - 1) * page_size, page_size, speaker_label, employee_id, from_time, to_time)
     return make_page(SegmentRead, items, total, page, page_size)
+
+
+@router.patch("/{meeting_id}/transcript/{segment_id}", response_model=SegmentCorrectionResult)
+async def correct_transcript_segment(
+    meeting_id: uuid.UUID, segment_id: uuid.UUID, body: SegmentCorrectionRequest, request: Request, db: DbSession, user: CurrentUser,
+):
+    """Fix what the speech recogniser got wrong (managers). The original text is kept; `text` shows the correction.
+    If tasks or decisions were already extracted, the reply says the analysis should be re-run."""
+    return await transcript_service.correct_segment(db, user, meeting_id, segment_id, body, _ip(request))
+
+
+@router.delete("/{meeting_id}/transcript/{segment_id}/correction", response_model=SegmentCorrectionResult)
+async def revert_transcript_segment(meeting_id: uuid.UUID, segment_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
+    """Remove a correction and show the original recognised text again."""
+    return await transcript_service.revert_segment(db, user, meeting_id, segment_id, _ip(request))
+
+
+@router.get("/{meeting_id}/transcript/{segment_id}/history", response_model=list[SegmentCorrectionHistoryItem])
+async def transcript_segment_history(meeting_id: uuid.UUID, segment_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    """Who changed this line, when, and what it said before (newest first). A null previous_text means the original."""
+    return await transcript_service.segment_history(db, user, meeting_id, segment_id)
 
 
 @router.get("/{meeting_id}/speakers", response_model=list[SpeakerRead])

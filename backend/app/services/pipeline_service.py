@@ -45,6 +45,7 @@ from app.services.notification_service import notify
 from app.services.pipeline_context import PipelineContext
 from app.services.org_settings_service import get_org_config
 from app.services.speaker_logic import Person, Turn, assign_labels, resolve_speakers
+from app.utils.events import publish_meeting_event
 from app.utils.storage import get_storage
 
 log = logging.getLogger(__name__)
@@ -71,6 +72,7 @@ async def _set_status(ctx: PipelineContext, status: ProcessingStatus) -> None:
     async with ctx.sessions() as db:
         await db.execute(update(Meeting).where(Meeting.id == ctx.meeting_id).values(status=status))
         await db.commit()
+    await publish_meeting_event(ctx.meeting_id, {"type": "meeting.status", "status": status.value, "progress_percent": PROGRESS.get(status, 0)})
 
 
 async def _with_retries(fn: Callable, *args, attempts: int = 3):
@@ -272,6 +274,8 @@ async def _mark_failed(sessions, meeting_id: uuid.UUID, stage: ProcessingStatus 
         await notify(db, meeting.created_by_user_id, NotificationType.MEETING_FAILED,
                      f"Processing failed: {meeting.title}", reason[:500], meeting_id=meeting_id)
         await db.commit()
+    await publish_meeting_event(meeting_id, {"type": "meeting.failed", "status": "FAILED", "progress_percent": 0,
+                                             "failed_stage": stage.value if stage else None, "failure_reason": reason[:500]})
 
 
 async def run_pipeline(
@@ -310,6 +314,7 @@ async def run_pipeline(
             await notify(db, meeting.created_by_user_id, NotificationType.MEETING_PROCESSED,
                          f"Meeting processed: {meeting.title}", meeting_id=meeting_id)
             await db.commit()
+        await publish_meeting_event(meeting_id, {"type": "meeting.completed", "status": "COMPLETED", "progress_percent": 100})
     except (AudioError, TranscriptionError, AnalysisFailed, LLMError, DocumentError) as exc:
         log.error("pipeline failed at %s: %s", current, exc, extra={"meeting_id": str(meeting_id)})
         await _mark_failed(sessions, meeting_id, current, str(exc))
