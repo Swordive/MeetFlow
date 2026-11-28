@@ -1,0 +1,24 @@
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api } from "../api/client";
+import { formatDate, meetingStatus } from "../api/format";
+import RoundButton from "../components/ui/RoundButton";
+
+export function Meetings(){
+ const [page,setPage]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);const navigate=useNavigate();
+ async function load(){try{setPage(await api("/meetings",{params:{page:1,page_size:50}}));setError("");}catch(e){setError(e.message);}}
+ useEffect(()=>{load();},[]);
+ return <div className="page"><div className="list-head"><h1 className="display title">Meetings.</h1><RoundButton to="/meetings/new">New meeting</RoundButton></div>{error&&<p className="form-error">{error}</p>}<div className="rows">{page?.items?.map(m=>{const s=meetingStatus(m.status);return <Link className="hairline-row" key={m.id} to={`/meetings/${m.id}`}><span><strong>{m.title}</strong><small>{formatDate(m.scheduled_start||m.created_at)}</small></span><span className={`status ${s.kind}`}>{s.label}</span></Link>})}{page&&page.items.length===0&&<p className="empty">No meetings found.</p>}</div></div>;
+}
+export function NewMeeting(){
+ const [title,setTitle]=useState(""),[description,setDescription]=useState(""),[consent,setConsent]=useState(false),[file,setFile]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);const nav=useNavigate();
+ async function submit(e){e.preventDefault();setBusy(true);setError("");try{const m=await api("/meetings",{method:"POST",body:{title,description:description||null,recording_consent_confirmed:consent,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||"Asia/Kolkata"}});if(file){const fd=new FormData();fd.append("file",file);await api(`/meetings/${m.id}/upload-audio`,{method:"POST",body:fd});}nav(`/meetings/${m.id}`);}catch(e){setError(e.message);}finally{setBusy(false);}}
+ return <div className="page"><h1 className="display title">New meeting.</h1><p className="muted">Create a meeting record, confirm recording consent, then upload the audio.</p><form className="form-panel" onSubmit={submit}><label className="field"><span className="label">Meeting title</span><input required maxLength="300" value={title} onChange={e=>setTitle(e.target.value)}/></label><label className="field"><span className="label">Description (optional)</span><textarea rows="3" value={description} onChange={e=>setDescription(e.target.value)}/></label><label className="field"><span className="label">Recording (MP3, WAV, M4A, MP4, OGG, FLAC, WEBM or AAC)</span><input type="file" accept="audio/*,video/mp4,.m4a,.webm" required onChange={e=>setFile(e.target.files?.[0]||null)}/></label><label className="check-field"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> All participants have been informed and have consented to recording.</label>{error&&<p className="form-error">{error}</p>}<button className="round-btn" disabled={busy||!consent}>{busy?"Creating…":"Create meeting"}</button></form></div>;
+}
+export function MeetingDetail(){
+ const {id}=useParams();const [meeting,setMeeting]=useState(null),[status,setStatus]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ async function load(){try{const [m,s]=await Promise.all([api(`/meetings/${id}`),api(`/meetings/${id}/status`)]);setMeeting(m);setStatus(s);}catch(e){setError(e.message);}}
+ useEffect(()=>{load();},[id]);
+ async function process(){setBusy(true);setError("");try{await api(`/meetings/${id}/process`,{method:"POST",body:{}});await load();}catch(e){setError(e.message);}finally{setBusy(false);}}
+ return <div className="page"><Link to="/meetings">← All meetings</Link>{error&&<p className="form-error">{error}</p>}{meeting&&<><h1 className="display title">{meeting.title}.</h1><p className="muted">Created {formatDate(meeting.created_at)} · {meeting.status}</p><div className="detail-grid"><div><span className="label">Processing progress</span><h2>{status?.progress_percent??0}%</h2><p className="muted">{status?.segment_count??0} transcript segments · {status?.decision_count??0} decisions · {status?.task_count??0} tasks</p></div><div><span className="label">Recording</span><p>{meeting.has_audio?"Audio uploaded":"No audio uploaded"}</p>{meeting.failure_reason&&<p className="form-error">{meeting.failure_reason}</p>}</div></div><div className="action-row"><button className="round-btn" onClick={process} disabled={busy||!meeting.has_audio||["QUEUED","TRANSCRIBING","DIARIZING","ANALYZING","GENERATING_MOM","EXTRACTING_TASKS"].includes(meeting.status)}>{busy?"Starting…":meeting.status==="FAILED"?"Retry processing":"Process recording"}</button><button className="text-button" onClick={load}>Refresh status</button></div><p className="muted">After processing completes, review the transcript, decisions, tasks and minutes in the API-backed records.</p></>}</div>;
+}

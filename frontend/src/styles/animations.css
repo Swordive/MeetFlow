@@ -1,0 +1,31 @@
+/* One orchestrated entrance, plus the few hover effects the design calls for. */
+@keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
+@keyframes mask-up { from { transform: translateY(105%); } to { transform: none; } }
+@keyframes draw-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes draw-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+@keyframes bar-pulse { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+@keyframes ping { 0% { box-shadow: 0 0 0 0 rgba(229, 72, 77, 0.6); } 100% { box-shadow: 0 0 0 8px rgba(229, 72, 77, 0); } }
+
+.reveal { opacity: 0; animation: rise 0.8s var(--ease) forwards; animation-delay: calc(var(--i, 0) * 90ms); }
+
+.mask { display: block; overflow: hidden; padding-bottom: 0.08em; }
+.mask > span { display: block; animation: mask-up 0.9s var(--ease) both; animation-delay: calc(var(--i, 0) * 90ms + 120ms); }
+
+.line-x { transform-origin: left; animation: draw-x 1s var(--ease) both; }
+.line-y { transform-origin: top; animation: draw-y 1s var(--ease) both; }
+
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); display: inline-block; }
+.status-dot--done { background: var(--done); }
+.status-dot--progress { background: var(--accent); }
+.status-dot--failed { background: var(--danger); }
+.status-dot--overdue { background: var(--danger); animation: ping 1.6s infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .reveal { opacity: 1; }
+}
+
+/* waveform orb */
+.orb__ring { transform-box: fill-box; transform-origin: center; animation: spin-slow 90s linear infinite; }
+.orb__bar { transform-box: fill-box; transform-origin: 50% 100%; animation: bar-pulse 2.8s ease-in-out infinite; }
