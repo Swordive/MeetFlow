@@ -39,6 +39,28 @@ The browser can read the header (it is exposed through CORS).
    `COMPLETED` or `FAILED` (`failure_reason` says why; calling `/process` again resumes at the failed stage).
 5. Show `/transcript`, `/speakers`, `/decisions`, `/tasks`, `/mom`, and `/download?format=pdf|docx|html`.
 
+**Hosting the meeting itself.** The backend can run the call (LiveKit underneath): `docs/ROOMS.md` has the whole contract for
+the front end: start, join with a token, guest links, host controls, recording consent, and what happens after the meeting ends.
+
+**Per-person audio (tracks), optional.** The normal input is one recording of the whole meeting. If you happen to have one file per person
+(for example Zoom's local per-participant recordings) you can upload those instead:
+`POST /meetings/{id}/upload-tracks` (multipart, field `files` repeated; optional `speaker_names` and `offsets` as JSON lists with
+one entry per file). Each file is tied to an employee by name, read from the file name or from `speaker_names`; an unclear name
+comes back as `AMBIGUOUS` or `UNMATCHED` with `unresolved > 0`, and `/process` refuses (409) until each is fixed with
+`PATCH /meetings/{id}/tracks/{track_id}` (or you pass `allow_unresolved_tracks: true` to process them as unidentified speakers).
+Every file is transcribed separately, moved onto the meeting clock by its `offset_seconds`, and merged, so the speaker is known
+from the track and diarization is skipped. Tracks take precedence over a mixed recording. `warnings` in the upload reply says
+when a track's length does not fit the others or the full recording. Zoom's local recording with "record a separate audio file
+for each participant" produces exactly these files. Tracks can be changed or deleted only before a transcript exists; after
+that fix speakers with `PATCH /meetings/{id}/speakers`.
+
+**Privacy switch.** `PUT /meetings/{id}/do-not-process` with `{"do_not_process": true, "reason": "...", "delete_audio": false}`
+(managers) makes the server refuse upload, live recording and processing for that meeting with a 409 whose message
+carries the reason; a job queued a moment earlier also stops. `delete_audio: true` removes the stored recording at the
+same time (it cannot be undone). `{"do_not_process": false}` lifts it. `MeetingRead` has `do_not_process` and
+`do_not_process_reason`, so show a lock badge and disable the upload and process buttons. You can also create a meeting
+already marked (`do_not_process: true` in `POST /meetings`). Changes are blocked with 409 while the meeting is processing.
+
 Statuses: `UPLOADED, QUEUED, TRANSCRIBING, DIARIZING, ANALYZING, EXTRACTING_TASKS, GENERATING_MOM, COMPLETED, FAILED`.
 `progress_percent` is a rough guide, not a time estimate.
 

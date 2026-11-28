@@ -91,6 +91,27 @@ class Settings(BaseSettings):
     ack_link_ttl_days: int = 14  # how long the one-click acknowledge link in an assignment e-mail works
     ack_links_enabled: bool = True
 
+    # Stage 8: native meeting rooms (LiveKit). Off until ROOMS_ENABLED=true.
+    rooms_enabled: bool = False
+    livekit_url: str = "ws://localhost:7880"  # what browsers and apps connect to
+    livekit_api_url: str = "http://livekit:7880"  # what this backend calls (inside Docker)
+    livekit_api_key: str = "devkey"
+    livekit_api_secret: str = "change-me-livekit-secret-change-me-0000"  # development default; set your own, 32+ characters
+    room_token_ttl_minutes: int = 180
+    room_empty_timeout_seconds: int = 300  # LiveKit closes a room this long after the last person leaves
+    room_max_participants: int = 50
+    room_invite_ttl_hours: int = 48
+    room_auto_process: bool = True  # analyse the meeting automatically once its recordings are collected
+    room_recordings_dir: str = "/recordings"  # shared with the egress container
+    room_start_muted: bool = False  # a hint to the front end: join with the microphone off
+    room_agent_url: str = "ws://localhost:7880"  # how the captions agent reaches LiveKit (it shares the server's network)
+    room_chat_max_messages: int = 5000  # per meeting, a guard against spam
+    room_max_hours: int = 8  # a room still open after this long is ended automatically
+    room_finalize_wait_seconds: int = 240  # how long to wait for recordings to finish after the room closes
+    room_recording_notice: str = (
+        "This meeting is recorded and analysed to produce minutes and tasks. Speakers are identified automatically from the recording."
+    )
+
     # Storage
     storage_type: str = "local"
     storage_path: str = "./storage"

@@ -10,18 +10,20 @@ from sqlalchemy import and_, false, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.dependencies import ROLE_RANK
 from app.models import (
-    AudioFile, Department, Employee, Meeting, MeetingDecision, MeetingParticipant, Project, Task, TranscriptSegment, User,
+    AudioFile, Department, Employee, Meeting, MeetingDecision, MeetingParticipant, MeetingTrack, Project, Task, TranscriptSegment, User,
 )
 from app.models.enums import EmployeeStatus, ProcessingStatus, Role, TaskStatus
 from app.schemas.meeting import MeetingCreate, ParticipantsReplace, ProcessRequest
+from app.schemas.stage8 import DoNotProcessRequest
 from app.schemas.transcript import SpeakerCorrection, SpeakerRead
 from app.services import audio_service
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
-from app.services.pipeline_service import IN_PROGRESS, PROGRESS, STAGE_ORDER, resolve_start_stage
+from app.services.pipeline_service import AUDIO_STAGES, IN_PROGRESS, PROGRESS, STAGE_ORDER, resolve_start_stage
+from app.services.processing_guard import ensure_processing_allowed
 from app.utils.events import publish_meeting_event
 from app.utils.storage import FileTooLarge, StorageError, get_storage
 from app.utils.validators import safe_filename, validate_audio_upload
@@ -137,12 +139,14 @@ async def create_meeting(db: AsyncSession, settings: Settings, user: User, data:
         organiser_id=organiser_id, created_by_user_id=user.id,
         recording_consent_confirmed=data.recording_consent_confirmed,
         recording_consent_at=_now() if data.recording_consent_confirmed else None,
+        do_not_process=data.do_not_process, do_not_process_reason=data.do_not_process_reason if data.do_not_process else None,
+        do_not_process_set_at=_now() if data.do_not_process else None,
     )
     db.add(meeting)
     await db.flush()
     db.add_all(_participant_rows(meeting.id, employee_ids, data.guest_names))
     await audit(db, "meeting.created", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
-                details={"consent": data.recording_consent_confirmed})
+                details={"consent": data.recording_consent_confirmed, "do_not_process": data.do_not_process})
     await db.commit()
     return meeting
 
@@ -168,12 +172,17 @@ async def list_meetings(
     return list(rows), total
 
 
+async def has_recording(db: AsyncSession, meeting_id: uuid.UUID) -> bool:
+    """A mixed recording or per-person tracks."""
+    mixed = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting_id))).scalar_one()
+    tracks = (await db.execute(select(func.count()).select_from(MeetingTrack).where(MeetingTrack.meeting_id == meeting_id))).scalar_one()
+    return bool(mixed or tracks)
+
+
 async def meeting_detail(db: AsyncSession, meeting: Meeting) -> tuple[list[MeetingParticipant], bool]:
     participants = list((await db.execute(
         select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting.id))).scalars().all())
-    has_audio = (await db.execute(
-        select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one() > 0
-    return participants, has_audio
+    return participants, await has_recording(db, meeting.id)
 
 
 async def replace_participants(
@@ -215,6 +224,42 @@ async def delete_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID, ip
 
 
 # ---------- audio upload ----------
+async def set_do_not_process(db: AsyncSession, user: User, meeting_id: uuid.UUID, body: DoNotProcessRequest, ip: str | None) -> Meeting:
+    meeting = await get_managed_meeting(db, user, meeting_id)
+    if meeting.status in IN_PROGRESS:
+        raise ServiceError(409, "This meeting is being processed. Wait for it to finish, then set the switch.")
+    deleted = 0
+    if body.do_not_process:
+        meeting.do_not_process = True
+        meeting.do_not_process_reason = body.reason
+        meeting.do_not_process_set_at = _now()
+        if meeting.room_state == "OPEN":
+            from app.services import room_service  # local import: room_service imports this module
+
+            await room_service.on_do_not_process(db, get_settings(), meeting)
+        if body.delete_audio:
+            storage = get_storage()
+            for audio in (await db.execute(select(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalars().all():
+                storage.delete(audio.storage_key)
+                await db.delete(audio)
+                deleted += 1
+            for track in (await db.execute(select(MeetingTrack).where(MeetingTrack.meeting_id == meeting.id))).scalars().all():
+                for key in (track.storage_key, track.processed_storage_key):
+                    if key:
+                        storage.delete(key)
+                await db.delete(track)
+                deleted += 1
+    else:
+        meeting.do_not_process = False
+        meeting.do_not_process_reason = None
+        meeting.do_not_process_set_at = None
+    await audit(db, "meeting.do_not_process_set" if body.do_not_process else "meeting.do_not_process_cleared", actor_id=user.id,
+                entity_type="meeting", entity_id=meeting.id, ip=ip, details={"reason": body.reason, "audio_files_deleted": deleted})
+    await db.commit()
+    await db.refresh(meeting)
+    return meeting
+
+
 async def _chunks(head: bytes, upload: UploadFile) -> AsyncIterator[bytes]:
     yield head
     while block := await upload.read(1024 * 1024):
@@ -228,6 +273,7 @@ async def register_audio(
     """Validates a stored file (ffprobe), rejects duplicates, and records it. Deletes the file on any rejection."""
     storage = get_storage()
     try:
+        ensure_processing_allowed(meeting, "storing a recording")
         try:
             info = await asyncio.to_thread(audio_service.probe, storage.local_path(key))
         except audio_service.AudioError as exc:
@@ -269,6 +315,7 @@ async def upload_audio(
     content_length: int | None, ip: str | None,
 ) -> AudioFile:
     meeting = await get_managed_meeting(db, user, meeting_id)
+    ensure_processing_allowed(meeting, "uploading audio")
     if not meeting.recording_consent_confirmed:
         raise ServiceError(409, "Confirm recording consent before uploading audio.")
     if meeting.status in IN_PROGRESS:
@@ -303,19 +350,25 @@ async def start_processing(
     db: AsyncSession, user: User, meeting_id: uuid.UUID, req: ProcessRequest, ip: str | None
 ) -> tuple[Meeting, ProcessingStatus]:
     meeting = await get_managed_meeting(db, user, meeting_id)
+    ensure_processing_allowed(meeting, "processing")
     if not meeting.recording_consent_confirmed:
         raise ServiceError(409, "Confirm recording consent before processing.")
     if meeting.status in IN_PROGRESS:
         raise ServiceError(409, "This meeting is already being processed.")
-    has_audio = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one()
-    if not has_audio:
-        raise ServiceError(409, "Upload audio before processing.")
+    if not await has_recording(db, meeting.id):
+        raise ServiceError(409, "Upload audio (or per-person tracks) before processing.")
     if req.from_stage is not None and req.from_stage not in STAGE_ORDER:
         raise ServiceError(422, f"from_stage must be one of: {', '.join(s.value for s in STAGE_ORDER)}")
     if meeting.status == ProcessingStatus.COMPLETED and not (req.force or req.from_stage):
         raise ServiceError(409, "Already processed. Pass force=true or from_stage to reprocess.")
 
     start = resolve_start_stage(req.from_stage, meeting.failed_stage)
+    if start in AUDIO_STAGES:  # tracks matter only when the audio is (re)read; later stages work from the stored transcript
+        unresolved = (await db.execute(select(func.count()).select_from(MeetingTrack).where(
+            MeetingTrack.meeting_id == meeting.id, MeetingTrack.employee_id.is_(None)))).scalar_one()
+        if unresolved and not req.allow_unresolved_tracks:
+            raise ServiceError(409, f"{unresolved} track(s) are not tied to an employee yet. Fix them with PATCH /meetings/{{id}}/tracks/{{track_id}}, "
+                                    "or pass allow_unresolved_tracks=true to process them as unidentified speakers.")
     if req.force and start == STAGE_ORDER[0]:
         downstream = (await db.execute(select(func.count()).select_from(Task).where(Task.meeting_id == meeting.id))).scalar_one() \
             + (await db.execute(select(func.count()).select_from(MeetingDecision).where(MeetingDecision.meeting_id == meeting.id))).scalar_one()
@@ -349,7 +402,7 @@ async def start_processing(
 
 async def meeting_status(db: AsyncSession, meeting: Meeting) -> dict:
     count = (await db.execute(select(func.count()).select_from(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting.id))).scalar_one()
-    has_audio = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting.id))).scalar_one() > 0
+    has_audio = await has_recording(db, meeting.id)
     decisions = (await db.execute(select(func.count()).select_from(MeetingDecision).where(MeetingDecision.meeting_id == meeting.id))).scalar_one()
     tasks = (await db.execute(select(func.count()).select_from(Task).where(Task.meeting_id == meeting.id, Task.deleted_at.is_(None)))).scalar_one()
     flagged = (await db.execute(select(func.count()).select_from(Task).where(

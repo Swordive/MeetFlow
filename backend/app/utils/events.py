@@ -31,3 +31,34 @@ async def publish_meeting_event(meeting_id: uuid.UUID | str, payload: dict) -> N
             await client.aclose()
         except Exception:
             pass
+
+
+_WEBHOOK_KEY = "rooms:last_webhook"
+
+
+async def record_room_webhook(kind: str) -> None:
+    """Remember when LiveKit last reached us, so the health check can say whether webhooks work at all."""
+    client = aioredis.from_url(get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2)
+    try:
+        await client.set(_WEBHOOK_KEY, json.dumps({"kind": kind, "at": dt.datetime.now(dt.UTC).isoformat()}), ex=7 * 86400)
+    except Exception:
+        log.debug("could not record webhook time")
+    finally:
+        try:
+            await client.aclose()
+        except Exception:
+            pass
+
+
+async def last_room_webhook() -> dict | None:
+    client = aioredis.from_url(get_settings().redis_url, socket_connect_timeout=2, socket_timeout=2)
+    try:
+        raw = await client.get(_WEBHOOK_KEY)
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+    finally:
+        try:
+            await client.aclose()
+        except Exception:
+            pass

@@ -53,6 +53,7 @@ services:
       - "8001:8000"
     volumes:
       - media:/app/storage
+      - recordings:/recordings   # meeting-room recordings written by the egress service
       - ./app:/app/app   # live reload in development
       - ./migrations:/app/migrations   # so generated migrations land on your disk
 
@@ -62,6 +63,7 @@ services:
     volumes:
       - media:/app/storage
       - modelcache:/home/appuser/.cache   # downloaded Whisper/pyannote models survive restarts
+      - recordings:/recordings   # meeting-room recordings written by the egress service
       - ./app:/app/app   # the worker runs your current code (restart it after edits)
 
   scheduler:
@@ -70,8 +72,79 @@ services:
     volumes:
       - ./app:/app/app
 
+  # ---- Native meeting rooms (Stage 8). Off by default: start with  docker compose --profile rooms up -d
+  # and set ROOMS_ENABLED=true in .env. See docs/ROOMS.md.
+  livekit:
+    profiles: ["rooms"]
+    image: livekit/livekit-server:latest
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        log_level: info
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: false
+          node_ip: ${LIVEKIT_NODE_IP:-127.0.0.1}
+        redis:
+          address: redis:6379
+        keys:
+          ${LIVEKIT_API_KEY:-devkey}: ${LIVEKIT_API_SECRET:-change-me-livekit-secret-change-me-0000}
+        webhook:
+          api_key: ${LIVEKIT_API_KEY:-devkey}
+          urls:
+            - http://api:8000/api/v1/integrations/livekit/webhook
+        room:
+          auto_create: false
+    ports:
+      - "7880:7880"        # signalling (WebSocket) and the HTTP API
+      - "7881:7881"        # media over TCP, the fallback
+      - "7882:7882/udp"    # media over UDP
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # Live captions: joins rooms that have captions switched on and sends captions to them. Shares the server's network (like egress)
+  # so it reaches LiveKit at localhost. Needs the LiveKit client package: build with INSTALL_ML=true.
+  captions:
+    <<: *app
+    profiles: ["rooms"]
+    command: python -m app.workers.captions_agent
+    network_mode: "service:livekit"
+    volumes:
+      - modelcache:/home/appuser/.cache
+      - ./app:/app/app
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+
+  egress:
+    profiles: ["rooms"]
+    image: livekit/egress:latest
+    # Share the server's network so recording can reach it at localhost: with a bridge network the media address the server
+    # advertises (LIVEKIT_NODE_IP) would point back at the egress container itself.
+    network_mode: "service:livekit"
+    user: root   # so it can write to the shared recordings volume
+    environment:
+      EGRESS_CONFIG_BODY: |
+        log_level: info
+        api_key: ${LIVEKIT_API_KEY:-devkey}
+        api_secret: ${LIVEKIT_API_SECRET:-change-me-livekit-secret-change-me-0000}
+        ws_url: ws://localhost:7880
+        redis:
+          address: redis:6379
+    volumes:
+      - recordings:/recordings
+    depends_on:
+      - livekit
+
 volumes:
   pgdata:
   redisdata:
   media:
   modelcache:
+  recordings:

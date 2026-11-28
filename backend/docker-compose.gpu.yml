@@ -1,0 +1,26 @@
+# NVIDIA GPU for the worker (the only service that runs Whisper and pyannote).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#
+# Or put this line in .env so every plain "docker compose up" includes it (Windows cmd uses ; as the separator):
+#   COMPOSE_FILE=docker-compose.yml;docker-compose.gpu.yml
+#
+# Needs: a recent NVIDIA driver on Windows (WSL2 shares it; install nothing GPU-related inside Linux) and Docker Desktop
+# with the WSL2 backend. Check with:  docker compose exec worker nvidia-smi
+# If the build or torch.cuda complains about the CUDA version, try TORCH_INDEX_URL=https://download.pytorch.org/whl/cu126 in .env.
+services:
+  worker:
+    build:
+      args:
+        INSTALL_ML: "true"
+        INSTALL_CUDA_LIBS: "true"
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cu128}
+    # One process: two would each load their own copy of the models and a 6 GB card runs out of memory.
+    command: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=1 -Q default,pipeline,email
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin, auth, dashboard, decisions, departments, employees, events, health, history, integrations, live, meetings, notifications,
-    projects, public, search, tasks, users,
+    livekit_webhook, projects, public, rooms, search, tasks, users,
 )
 
 api_router = APIRouter()
@@ -25,3 +25,8 @@ api_router.include_router(history.router)
 api_router.include_router(dashboard.router)
 api_router.include_router(public.router)
 api_router.include_router(events.router)
+# Stage 8: native meeting rooms
+api_router.include_router(rooms.router)
+api_router.include_router(rooms.meetings_router)
+api_router.include_router(rooms.admin_router)
+api_router.include_router(livekit_webhook.router)

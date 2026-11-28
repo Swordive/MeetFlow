@@ -17,6 +17,8 @@ class MeetingCreate(BaseModel):
     participant_employee_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     guest_names: list[str] = Field(default_factory=list, max_length=100)
     recording_consent_confirmed: bool = False
+    do_not_process: bool = Field(default=False, description="Privacy switch: nothing is uploaded, recorded or processed for this meeting")
+    do_not_process_reason: str | None = Field(default=None, max_length=500)
 
 
 class MeetingRead(BaseModel):
@@ -33,6 +35,8 @@ class MeetingRead(BaseModel):
     project_id: uuid.UUID | None
     department_id: uuid.UUID | None
     recording_consent_confirmed: bool
+    do_not_process: bool = False
+    do_not_process_reason: str | None = None
     status: ProcessingStatus
     failed_stage: ProcessingStatus | None
     failure_reason: str | None
@@ -91,6 +95,8 @@ class ProcessRequest(BaseModel):
     )
     force: bool = Field(default=False, description="Redo the stage even if its output already exists")
     num_speakers: int | None = Field(default=None, ge=1, le=20, description="Hint for diarization if known")
+    allow_unresolved_tracks: bool = Field(
+        default=False, description="Process per-person tracks even when some are not tied to an employee (they appear as unidentified speakers)")
 
 
 class ProcessAccepted(BaseModel):

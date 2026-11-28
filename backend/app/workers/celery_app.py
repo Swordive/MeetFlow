@@ -9,7 +9,7 @@ celery_app = Celery(
     "meeting_intelligence",
     broker=settings.broker_url,
     backend=settings.result_backend,
-    include=["app.workers.meeting_tasks", "app.workers.email_tasks", "app.workers.reminder_tasks"],
+    include=["app.workers.meeting_tasks", "app.workers.email_tasks", "app.workers.reminder_tasks", "app.workers.room_tasks"],
 )
 
 celery_app.conf.update(
@@ -29,6 +29,7 @@ celery_app.conf.update(
         "abandon-stale-live-sessions": {"task": "live.cleanup_stale", "schedule": crontab(minute=15)},
         "send-pending-assignments": {"task": "email.dispatch_pending", "schedule": 120.0, "options": {"queue": "email"}},
         "scan-deadline-reminders": {"task": "reminder.scan", "schedule": 300.0},
+        "end-forgotten-rooms": {"task": "room.end_stale", "schedule": 600.0},
     },
 )
 

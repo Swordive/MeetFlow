@@ -2,7 +2,7 @@ import datetime as dt
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, File, Query, Request, UploadFile, status
+from fastapi import APIRouter, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse
 
 from app.dependencies import CurrentUser, DbSession, AppSettings, Paging, RequireManager
@@ -15,8 +15,10 @@ from app.schemas.meeting import (
 )
 from app.schemas.outputs import DecisionRead, MoMResponse, TaskRead
 from app.schemas.stage7 import SegmentCorrectionHistoryItem, SegmentCorrectionRequest, SegmentCorrectionResult
+from app.schemas.stage8 import DoNotProcessRequest
+from app.schemas.tracks import TrackRead, TrackUpdate, TrackUploadResult
 from app.schemas.transcript import SegmentRead, SpeakerCorrection, SpeakerRead
-from app.services import analysis_feedback_service, meeting_outputs_service, meeting_service, transcript_service
+from app.services import analysis_feedback_service, meeting_outputs_service, meeting_service, track_service, transcript_service
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
 
@@ -80,6 +82,38 @@ async def upload_audio(
         db, settings, user, meeting_id, file, int(length) if length and length.isdigit() else None, _ip(request))
 
 
+@router.post("/{meeting_id}/upload-tracks", response_model=TrackUploadResult, status_code=status.HTTP_201_CREATED)
+async def upload_tracks(
+    meeting_id: uuid.UUID, request: Request, db: DbSession, settings: AppSettings, user: CurrentUser,
+    files: Annotated[list[UploadFile], File(description="One audio file per person, e.g. Zoom's per-participant files")],
+    speaker_names: Annotated[str | None, Form(description='Optional JSON list, one entry per file, e.g. ["Priya Nair", null]. Missing names are read from the file name')] = None,
+    offsets: Annotated[str | None, Form(description="Optional JSON list of start offsets in seconds, one per file (default 0)")] = None,
+):
+    """Upload one audio file per person (managers). Each is tied to an employee by name (never guessed: an unclear name is
+    reported as AMBIGUOUS or UNMATCHED and must be fixed with PATCH before processing). When a meeting has tracks, each
+    is transcribed separately and the speaker is known from the track, so no diarization is needed. All files are saved
+    or none are."""
+    length = request.headers.get("content-length")
+    return await track_service.upload_tracks(db, settings, user, meeting_id, files, speaker_names, offsets,
+                                             int(length) if length and length.isdigit() else None, _ip(request))
+
+
+@router.get("/{meeting_id}/tracks", response_model=list[TrackRead])
+async def list_tracks(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    return await track_service.list_tracks(db, user, meeting_id)
+
+
+@router.patch("/{meeting_id}/tracks/{track_id}", response_model=TrackRead)
+async def update_track(meeting_id: uuid.UUID, track_id: uuid.UUID, body: TrackUpdate, request: Request, db: DbSession, user: CurrentUser):
+    """Tie a track to an employee, rename it or set where it starts (before processing; afterwards use PATCH /speakers)."""
+    return await track_service.update_track(db, user, meeting_id, track_id, body, _ip(request))
+
+
+@router.delete("/{meeting_id}/tracks/{track_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_track(meeting_id: uuid.UUID, track_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
+    await track_service.delete_track(db, user, meeting_id, track_id, _ip(request))
+
+
 @router.post("/{meeting_id}/process", response_model=ProcessAccepted, status_code=status.HTTP_202_ACCEPTED)
 async def process_meeting(
     meeting_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser, body: ProcessRequest | None = None,
@@ -118,6 +152,14 @@ async def get_transcript(
     items, total = await meeting_service.list_segments(
         db, meeting.id, (page - 1) * page_size, page_size, speaker_label, employee_id, from_time, to_time)
     return make_page(SegmentRead, items, total, page, page_size)
+
+
+@router.put("/{meeting_id}/do-not-process", response_model=MeetingRead)
+async def set_do_not_process(meeting_id: uuid.UUID, body: DoNotProcessRequest, request: Request, db: DbSession, user: CurrentUser):
+    """Privacy switch (managers). While on, uploading, live recording and processing are refused for this meeting
+    (the pipeline also checks it, so a job queued a moment earlier stops too). `delete_audio` removes the stored
+    recording at the same time. Turn it off with `do_not_process: false`. Every change is audited."""
+    return MeetingRead.model_validate(await meeting_service.set_do_not_process(db, user, meeting_id, body, _ip(request)))
 
 
 @router.patch("/{meeting_id}/transcript/{segment_id}", response_model=SegmentCorrectionResult)

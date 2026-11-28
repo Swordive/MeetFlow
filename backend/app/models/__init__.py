@@ -9,6 +9,12 @@ from app.models.department import Department
 from app.models.employee import Employee, SpeakerProfile
 from app.models.meeting import (
     AudioFile,
+    MeetingTrack,
+    RoomBreakout,
+    RoomBreakoutMember,
+    RoomChatMessage,
+    RoomParticipant,
+    RoomRecording,
     Meeting,
     MeetingDocument,
     MeetingParticipant,
@@ -24,7 +30,7 @@ from app.models.user import User
 
 __all__ = [
     "AuditLog", "AnalysisFeedback", "Base", "DecisionEvidence", "MeetingDecision", "Department", "Employee",
-    "SpeakerProfile", "AudioFile", "Meeting", "MeetingDocument", "MeetingParticipant",
+    "SpeakerProfile", "AudioFile", "MeetingTrack", "RoomBreakout", "RoomBreakoutMember", "RoomChatMessage", "RoomParticipant", "RoomRecording", "Meeting", "MeetingDocument", "MeetingParticipant",
     "MeetingTopic", "EmailLog", "Notification", "OAuthConnection", "ReminderLog",
     "OrganisationSettings", "Project", "ProjectMember", "Task", "TaskAssignment",
     "TaskEvidence", "TaskUpdate", "TranscriptSegment", "User", "RefreshToken", "UserToken", "LiveSession",

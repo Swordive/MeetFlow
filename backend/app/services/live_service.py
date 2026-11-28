@@ -15,6 +15,7 @@ from app.schemas.meeting import ProcessRequest
 from app.services import meeting_service
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
+from app.services.processing_guard import ensure_processing_allowed
 from app.services.pipeline_service import IN_PROGRESS
 from app.utils.security import decode_access_token
 from app.utils.storage import get_storage
@@ -42,6 +43,7 @@ async def authenticate(db: AsyncSession, settings: Settings, token: str) -> User
 
 async def _guard_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID) -> Meeting:
     meeting = await meeting_service.get_managed_meeting(db, user, meeting_id)
+    ensure_processing_allowed(meeting, "recording")
     if not meeting.recording_consent_confirmed:
         raise ServiceError(409, "Confirm recording consent before recording.")
     if meeting.status in IN_PROGRESS:

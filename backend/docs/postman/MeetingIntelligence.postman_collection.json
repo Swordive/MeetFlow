@@ -42,6 +42,30 @@
     {
       "key": "ack_token",
       "value": ""
+    },
+    {
+      "key": "track_id",
+      "value": ""
+    },
+    {
+      "key": "lk_token",
+      "value": ""
+    },
+    {
+      "key": "invite_token",
+      "value": ""
+    },
+    {
+      "key": "identity",
+      "value": ""
+    },
+    {
+      "key": "breakout_id",
+      "value": ""
+    },
+    {
+      "key": "session_token",
+      "value": ""
     }
   ],
   "item": [
@@ -276,6 +300,65 @@
           }
         },
         {
+          "name": "Do not process: switch ON",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/do-not-process",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "do-not-process"
+              ]
+            },
+            "description": "Blocks upload, live recording and processing for this meeting. delete_audio=true also removes the stored recording.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"do_not_process\": true,\n  \"reason\": \"Confidential discussion\",\n  \"delete_audio\": false\n}"
+            }
+          }
+        },
+        {
+          "name": "Do not process: switch OFF",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/do-not-process",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "do-not-process"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"do_not_process\": false\n}"
+            }
+          }
+        },
+        {
           "name": "Process (full pipeline)",
           "request": {
             "method": "POST",
@@ -502,6 +585,1338 @@
                   "value": "PDF"
                 }
               ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2b. Per-person tracks",
+      "item": [
+        {
+          "name": "Upload tracks (one file per person)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/upload-tracks",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "upload-tracks"
+              ]
+            },
+            "description": "Pick one audio file per person (Zoom's per-participant files work). Names are read from the file names unless speaker_names is given.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "files",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "speaker_names",
+                  "type": "text",
+                  "value": "",
+                  "disabled": true
+                },
+                {
+                  "key": "offsets",
+                  "type": "text",
+                  "value": "",
+                  "disabled": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List tracks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/tracks",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "tracks"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"track_id\", j.length ? j[0].id : ''); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Fix who a track belongs to",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/tracks/{{track_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "tracks",
+                "{{track_id}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"employee_id\": \"{{employee_id}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Set where a track starts",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/tracks/{{track_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "tracks",
+                "{{track_id}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"offset_seconds\": 12.5\n}"
+            }
+          }
+        },
+        {
+          "name": "Delete a track",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/tracks/{{track_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "tracks",
+                "{{track_id}}"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2c. Meeting room (native)",
+      "item": [
+        {
+          "name": "Room state",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Start (host)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/start",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "start"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accept_recording_notice\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Join (get a LiveKit token)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/join",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "join"
+              ]
+            },
+            "description": "Pass url and token to the LiveKit client SDK, or paste them into meet.livekit.io (custom server).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accept_recording_notice\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"lk_token\", j.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lock",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/lock",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "lock"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"locked\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Unlock",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/lock",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "lock"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"locked\": false\n}"
+            }
+          }
+        },
+        {
+          "name": "Create guest invite",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/invites",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "invites"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"invite_token\", j.token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Mute a participant",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/participants/{{identity}}/mute",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "participants",
+                "{{identity}}",
+                "mute"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Remove a participant",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/participants/{{identity}}/remove",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "participants",
+                "{{identity}}",
+                "remove"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Make co-host",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/participants/{{identity}}/role",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "participants",
+                "{{identity}}",
+                "role"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"COHOST\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Mute everyone (except hosts)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/mute-all",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "mute-all"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Recordings status (debugging)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/recordings",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "recordings"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Attendance report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/attendance",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "attendance"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Attendance report (CSV)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/attendance?format=csv",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "attendance"
+              ],
+              "query": [
+                {
+                  "key": "format",
+                  "value": "csv"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Calendar file (.ics)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/calendar.ics?minutes=60",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "calendar.ics"
+              ],
+              "query": [
+                {
+                  "key": "minutes",
+                  "value": "60"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Instant meeting (create + start + join)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/instant",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "instant"
+              ]
+            },
+            "description": "Managers only. Returns the meeting id and the host's join token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Quick sync\",\n  \"participant_employee_ids\": [],\n  \"guest_names\": [],\n  \"accept_recording_notice\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"meeting_id\", j.meeting_id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Room health (admin)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/admin/rooms/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "admin",
+                "rooms",
+                "health"
+              ]
+            },
+            "description": "Checks the meeting server, key, recordings folder, ffmpeg, webhooks and stuck recordings."
+          }
+        },
+        {
+          "name": "Waiting room: set mode",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/waiting-room",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "waiting-room"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"mode\": \"GUESTS\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Waiting room: who is waiting",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/waiting",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "waiting"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"identity\", j.length ? j[0].identity : ''); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Waiting room: admit one",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/waiting/{{identity}}/admit",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "waiting",
+                "{{identity}}",
+                "admit"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Waiting room: deny one",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/waiting/{{identity}}/deny",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "waiting",
+                "{{identity}}",
+                "deny"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Waiting room: admit all",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/waiting/admit-all",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "waiting",
+                "admit-all"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Chat: send",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/chat",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "chat"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Hello everyone\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Chat: send privately",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/chat",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "chat"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Quick question\",\n  \"to_identity\": \"{{identity}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Chat: read",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/chat?limit=100",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "chat"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "100"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Chat: export (host)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/chat/export",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "chat",
+                "export"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Live captions: on",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/captions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "captions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": true\n}"
+            }
+          }
+        },
+        {
+          "name": "Live captions: off",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/captions",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "captions"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"enabled\": false\n}"
+            }
+          }
+        },
+        {
+          "name": "Breakouts: open (auto-assign)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/breakouts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "breakouts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"count\": 2,\n  \"names\": [\n    \"Design\",\n    \"Build\"\n  ],\n  \"assign\": \"AUTO\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"breakout_id\", j.length ? j[0].id : ''); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Breakouts: list (host)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/breakouts",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "breakouts"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Breakouts: which one am I in",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/breakouts/mine",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "breakouts",
+                "mine"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Breakouts: join (get a token)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/breakouts/{{breakout_id}}/join",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "breakouts",
+                "{{breakout_id}}",
+                "join"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Breakouts: move someone",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/breakouts/{{breakout_id}}/members",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "breakouts",
+                "{{breakout_id}}",
+                "members"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"identity\": \"{{identity}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Breakouts: close (30 s warning)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/breakouts/close",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "breakouts",
+                "close"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"countdown_seconds\": 30\n}"
+            }
+          }
+        },
+        {
+          "name": "End meeting",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/meetings/{{meeting_id}}/room/end",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "meetings",
+                "{{meeting_id}}",
+                "room",
+                "end"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Guest: preview invite",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/public/rooms/invite?token={{invite_token}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "public",
+                "rooms",
+                "invite"
+              ],
+              "query": [
+                {
+                  "key": "token",
+                  "value": "{{invite_token}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Guest: join",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/public/rooms/join",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "public",
+                "rooms",
+                "join"
+              ]
+            },
+            "description": "200 with a token, or 202 WAITING when the host uses a waiting room. Keep session_token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"{{invite_token}}\",\n  \"display_name\": \"Visiting Guest\",\n  \"accept_recording_notice\": true\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const j = pm.response.json();",
+                  "if (pm.response.code < 300) { pm.collectionVariables.set(\"session_token\", j.session_token); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Guest: am I let in yet",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/public/rooms/wait?ticket={{session_token}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "public",
+                "rooms",
+                "wait"
+              ],
+              "query": [
+                {
+                  "key": "ticket",
+                  "value": "{{session_token}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Guest: send chat",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/public/rooms/chat",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "public",
+                "rooms",
+                "chat"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ticket\": \"{{session_token}}\",\n  \"text\": \"Hi from a guest\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Guest: read chat",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/public/rooms/chat?ticket={{session_token}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "public",
+                "rooms",
+                "chat"
+              ],
+              "query": [
+                {
+                  "key": "ticket",
+                  "value": "{{session_token}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Guest: my breakout",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/v1/public/rooms/breakouts/mine?ticket={{session_token}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "public",
+                "rooms",
+                "breakouts",
+                "mine"
+              ],
+              "query": [
+                {
+                  "key": "ticket",
+                  "value": "{{session_token}}"
+                }
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Guest: join my breakout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/public/rooms/breakouts/join",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "public",
+                "rooms",
+                "breakouts",
+                "join"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ticket\": \"{{session_token}}\",\n  \"breakout_id\": \"{{breakout_id}}\"\n}"
+            },
+            "auth": {
+              "type": "noauth"
             }
           }
         }
