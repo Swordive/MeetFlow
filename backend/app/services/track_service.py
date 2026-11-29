@@ -51,7 +51,7 @@ async def _transcript_exists(db: AsyncSession, meeting_id: uuid.UUID) -> bool:
 
 
 def _json_list(raw: str | None, label: str, count: int, cast):
-    if raw is None or raw.strip() == "":
+    if raw is None or raw.strip() in ("", "string"):  # "string" is the placeholder Swagger UI fills in
         return [None] * count
     try:
         values = json.loads(raw)

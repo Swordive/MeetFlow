@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.openapi.utils import get_openapi
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
@@ -52,3 +53,23 @@ register_exception_handlers(app)
 async def liveness() -> dict:
     """Liveness probe: no external dependencies."""
     return {"status": "ok"}
+
+
+def custom_openapi() -> dict:
+    """Swagger UI (/docs) only draws a file picker for a list of files when each item is marked `format: binary`.
+    FastAPI marks it differently, so upload-tracks showed text boxes. This fixes that one field in the published schema."""
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = get_openapi(
+        title=app.title, version=app.version, openapi_version="3.0.3", description=app.description,
+        routes=app.routes, webhooks=app.webhooks.routes,
+    )
+    for name, body in schema.get("components", {}).get("schemas", {}).items():
+        files = (body.get("properties") or {}).get("files")
+        if name.startswith("Body_upload_tracks") and files is not None:
+            files["items"] = {"type": "string", "format": "binary"}
+    app.openapi_schema = schema
+    return schema
+
+
+app.openapi = custom_openapi
