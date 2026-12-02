@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8001"  # where the e-mailed approval link points (this API, until a front end exists)
     registration_requires_directory_match: bool = True  # only people in the employee directory may register
     auth_rate_limit_per_minute: int = 10
+    # Rate limiting on every endpoint (Stage 9). Per signed-in user (or per IP when anonymous), per minute, kept in Redis.
+    rate_limit_enabled: bool = True
+    rate_limit_default_per_minute: int = 300
+    rate_limit_heavy_per_minute: int = 30  # processing, search, downloads, exports
+    rate_limit_upload_per_minute: int = 20  # audio and voice-sample uploads
+    rate_limit_ip_multiplier: int = 5  # backstop per IP = default limit x this, so one address cannot rotate tokens to dodge the limit
     mail_backend: str = "log"  # log (development: writes mail to the log) | gmail | microsoft
     email_max_attempts: int = 6  # per assignment e-mail, with growing delays between attempts
     dispatch_batch_size: int = 50
@@ -143,6 +149,24 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.app_env.lower() == "production"
+
+    def production_problems(self) -> list[str]:
+        """Settings that must not be left at their development values when APP_ENV=production. Empty = fine."""
+        problems: list[str] = []
+        if len(self.jwt_secret_key) < 32:
+            problems.append("JWT_SECRET_KEY must be a random string of at least 32 characters")
+        if self.debug:
+            problems.append("DEBUG must be false")
+        if self.mail_backend.lower() != "log" and not self.token_encryption_key:
+            problems.append("TOKEN_ENCRYPTION_KEY is required when MAIL_BACKEND sends real mail")
+        if self.rooms_enabled and (self.livekit_api_secret == "change-me-livekit-secret-change-me-0000" or len(self.livekit_api_secret) < 32):
+            problems.append("LIVEKIT_API_SECRET must be your own secret of at least 32 characters when ROOMS_ENABLED=true")
+        if not self.rate_limit_enabled:
+            problems.append("RATE_LIMIT_ENABLED must be true")
+        urls = [self.frontend_base_url, self.public_base_url, *self.cors_origin_list]
+        if any(u.startswith("http://") and ("localhost" in u or "127.0.0.1" in u) for u in urls):
+            problems.append("FRONTEND_BASE_URL, PUBLIC_BASE_URL and CORS_ORIGINS must be your real https addresses, not localhost")
+        return problems
 
 
 @lru_cache

@@ -9,6 +9,7 @@ from app.api.v1.router import api_router
 from app.config import get_settings
 from app.database import engine
 from app.api.error_handlers import register_exception_handlers
+from app.utils.global_rate_limit import RateLimitMiddleware
 from app.utils.request_context import RequestIdMiddleware
 from app.utils.logging import configure_logging
 
@@ -19,6 +20,10 @@ log = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    if settings.is_production:
+        problems = settings.production_problems()
+        if problems:
+            raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
     log.info("starting %s (%s)", settings.app_name, settings.app_env)
     yield
     await engine.dispose()
@@ -34,6 +39,8 @@ app = FastAPI(
     swagger_ui_parameters={"persistAuthorization": True},  # stay authorized after a page refresh
 )
 
+# Innermost of the three, so a 429 still passes through CORS (the browser can read it) and carries the request id.
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,  # a list: the raw comma-separated string would be matched by substring

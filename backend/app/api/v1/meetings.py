@@ -50,10 +50,13 @@ async def list_meetings(
 async def get_meeting(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
     meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
     participants, has_audio = await meeting_service.meeting_detail(db, meeting)
-    detail = MeetingDetail.model_validate(meeting)
-    detail.participants = [ParticipantRead.model_validate(p) for p in participants]
-    detail.has_audio = has_audio
-    return detail
+    # Build from the plain columns: Meeting.participants is lazy="raise", so validating the whole ORM object
+    # (which reads that attribute) raised a 500 on every call.
+    return MeetingDetail(
+        **MeetingRead.model_validate(meeting).model_dump(),
+        participants=[ParticipantRead.model_validate(p) for p in participants],
+        has_audio=has_audio,
+    )
 
 
 @router.delete("/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)
