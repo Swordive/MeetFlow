@@ -1,10 +1,10 @@
-# Homingo: Meeting Intelligence
+# MeetFlow
 
 Turns a recorded meeting into documentation and tracked work, *from conversation to execution*. A meeting is recorded or uploaded, transcribed, split by speaker, matched to employees, analysed, summarised into Minutes of Meeting, and turned into tasks that are emailed to the right people and followed up with reminders.
 
 The LLM extracts information; the backend decides. Raw model output never directly creates a task or sends an email.
 
-Status as of 19 November 2026: Stages 1 to 6 are complete; Stage 7 is next. The code lives in the `backend` folder, so every command below is run from there and every path (`app/`, `scripts/`, `docs/`) is relative to it.
+Status as of 2 December 2026: Stages 1 to 8 are complete and Stage 9 is next. Email is done: sending through Gmail, emailed verification and reset codes, and email approval of logins have been tested against a real Gmail account (see "Sending real email", "Register, verify and reset with email codes" and "Login approval by email link"). The code lives in the `backend` folder, so every command below is run from there and every path (`app/`, `scripts/`, `docs/`) is relative to it.
 
 
 ## Overview
@@ -17,7 +17,7 @@ FastAPI + Celery + PostgreSQL + Redis, run with Docker Compose.
 - **Data and queues:** PostgreSQL, Redis, Celery (worker plus scheduler)
 - **Speech:** faster-whisper or OpenAI-compatible Whisper; pyannote.audio for diarization; a mock provider for demos
 - **LLM:** any OpenAI-compatible API (currently Google Gemini through its OpenAI-compatible endpoint), or a built-in mock
-- **Security:** argon2 passwords, JWT access tokens, rotating refresh tokens
+- **Security:** argon2 passwords, JWT access tokens, rotating refresh tokens, emailed one-time codes, optional email approval of every login
 
 ## Quick start
 
@@ -37,6 +37,7 @@ Fill in `JWT_SECRET_KEY` (at least 32 random characters) in `.env` first. The AP
 - After changing `requirements.txt` or the Dockerfile: `docker compose up --build -d`
 - After changing `.env`: `docker compose down`, then `docker compose up -d`
 - After editing code under `app/`: `docker compose restart worker scheduler` (the API reloads itself)
+- Never edit a migration that has already run anywhere. Alembic records it as applied and will not run it again, so the database silently keeps the old schema (this caused a 500 on meeting creation once; `st8roomsfix` repairs it). Put every schema change in a new migration.
 
 The worker must read three queues (`-Q default,pipeline,email`, already set in `docker-compose.yml`). Without `pipeline`, processing stays at QUEUED; without `email`, assignment emails are never sent.
 
@@ -63,6 +64,100 @@ Notes:
 - Free keys have rate limits. The evaluation scripts make many calls, so a rate-limit error means waiting and re-running.
 - To go back to the offline demo, set `LLM_PROVIDER=mock`. The mock is refused when `APP_ENV=production`.
 
+## Sending real email (Gmail or Microsoft)
+
+Mail is sent through the Gmail API or Microsoft Graph, as the one account an administrator connects. Until then `MAIL_BACKEND=log` writes every message to the container log: `docker compose logs api` for verification, reset and login-approval emails, and `docker compose logs worker` for assignment and reminder emails. Every message sent for real also logs a line with the recipient and the provider's message id (`sent '...' e-mail to ... (provider message id ...)`), which you can match against the Sent folder of the connected account.
+
+**Gmail**
+
+1. In Google Cloud Console create a project and enable the Gmail API.
+2. Configure the OAuth consent screen. While the app is in Testing, add the sending account as a test user. Google may expire refresh tokens of apps left in Testing after about a week, so publish the app (or reconnect) for lasting use.
+3. Create an OAuth client ID of type Web application and add the redirect URI `http://localhost:8001/api/v1/integrations/gmail/callback`.
+4. Put the values in `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` (the same URI as in step 3). The app asks only for permission to send mail (`gmail.send`).
+
+**Microsoft**
+
+1. In the Azure portal (Microsoft Entra ID), register an application and add a Web redirect URI `http://localhost:8001/api/v1/integrations/microsoft/callback`.
+2. Under Certificates and secrets create a client secret and copy its value at once.
+3. Under API permissions add the delegated Microsoft Graph permissions `Mail.Send`, `offline_access` and `User.Read`.
+4. Put the values in `.env`: `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID` (shown on the app's Overview page) and `MICROSOFT_REDIRECT_URI`.
+
+**Then, for either**
+
+1. Generate the key that encrypts the stored tokens and set `TOKEN_ENCRYPTION_KEY`:
+   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep it safe: with a different key the stored tokens cannot be read and the account must be connected again.
+2. Set `MAIL_BACKEND=gmail` (or `microsoft`), then `docker compose down` and `docker compose up -d`.
+3. As an administrator, `GET /admin/integrations` should show the provider as configured. Call `POST /admin/integrations/gmail/connect` (or `microsoft`); it returns an `authorization_url`. Open it in a browser signed in as the sending account and approve. The redirect lands on `/api/v1/integrations/{provider}/callback`, which saves the encrypted tokens.
+4. Check it: `POST /admin/integrations/test-email` sends a test message to your own address through the configured provider and says exactly what happened (`ok: true` only when the provider accepted it; otherwise `message` gives the reason, for example no connected account, a rejected authorisation, or a missing `TOKEN_ENCRYPTION_KEY`). Then run a meeting that produces a verified task for an employee with an email address and watch `docker compose logs worker`. A failed delivery is retried up to `EMAIL_MAX_ATTEMPTS` times. If the browser step in item 3 fails, the page now shows the reason in plain words.
+
+Notes: use your real front-end address and the matching redirect URIs when you leave localhost. `.env` is git-ignored; never commit it or paste a secret into a chat or document. Keep exactly one `MAIL_BACKEND` line in `.env`: when a name appears twice, the later line wins. Gmail sending is tested; the Microsoft setup uses the same code path but has not been run against a real account. If a mail seems missing, check the Sent folder of the connected account (and spam) before assuming a fault: a send that Google accepted is logged with its message id.
+
+## Register, verify and reset with email codes
+
+Verification and password-reset emails carry a six-digit code, so everything works without a front end. A code is valid for `OTP_TTL_MINUTES` (10), works once, and is cancelled after `OTP_MAX_ATTEMPTS` (5) wrong tries. Only a keyed hash of it is kept (in Redis). There are no emailed links for these two flows: the code is the only way.
+
+1. `POST /auth/register` with an email from the employee directory and a password of at least 10 characters with a lowercase letter, an uppercase letter and a digit. A verification code is emailed (subject "Your MeetFlow verification code", starting "Welcome to MeetFlow"); there is no separate welcome email.
+2. `POST /auth/verify-email` with `{"email": "...", "code": "123456"}`. Keep the code in quotes so a leading zero survives; spaces or a dash in it are fine.
+3. `POST /auth/login`. Until the address is verified it answers 403.
+4. Lost or expired code: `POST /auth/resend-verification` with the email. It sends a fresh code to any active account, verified or not, and the previous code stops working. It answers the same whether or not the account exists; when no account matches, the reason is written to the server log only.
+5. Password reset: `POST /auth/forgot-password` with the email, then `POST /auth/reset-password` with `{"email": "...", "code": "123456", "new_password": "..."}`. This signs the person out everywhere.
+
+A wrong email, a wrong, expired or already used code, and an unknown email all give the same 400 answer ("That email and code don't match, or the code has expired. Check the email address, then request a new code if needed."), so the endpoints do not reveal which accounts exist. If a code seems to fail straight away, check the email address for a typo first, and use the code from the newest email: each register or resend voids the earlier code.
+
+## Login approval by email link
+
+Optional, off by default. With `LOGIN_EMAIL_APPROVAL=true`, a correct password is not enough: the person must also press Approve on a link sent to their email. Set `PUBLIC_BASE_URL` (default `http://localhost:8001`) to the address the emailed link should open; until there is a front end that is this API.
+
+1. `POST /auth/login` with `{"email", "password"}`. A wrong password still answers 401 and an unverified address 403. A correct password answers **202** with a `login_id` and emails the link (the email shows the IP address and device that asked). With approval off, the same call returns the tokens directly (200).
+2. The person opens the link in the email. It shows an Approve button, and pressing it approves the login. A button is used on purpose: mail scanners open links automatically, and a link that approved on open could be approved by a scanner.
+3. `POST /auth/login/claim` with `{"login_id": "..."}` returns the normal access and refresh tokens. It answers **409** until the link has been approved, **410** when the request expired or was already claimed, and 200 with tokens otherwise.
+
+Notes:
+
+- The link and the login request expire after `LOGIN_APPROVAL_TTL_MINUTES` (10), and each works once. Opening or approving the same link again answers 400. The pending login is kept in Redis, not in the database.
+- A front end shows "check your email" after step 1 and calls `/auth/login/claim` every few seconds by itself, so the person only types their credentials and presses Approve. The claim endpoint has its own limit of 60 requests per minute per IP, separate from the 10 per minute on the other auth endpoints.
+- Refreshing a session (`POST /auth/refresh`) does not need approval. Sign in with Google or Microsoft skips the approval step, because the provider has already verified the person.
+- If the approval email cannot be sent, login answers 503. If mail is broken, nobody can log in while this is on, so set `LOGIN_EMAIL_APPROVAL=false` to get back in. This is also why the first administrator should be able to log in before it is turned on.
+- With `MAIL_BACKEND=log` the link is written to `docker compose logs api`.
+
+**Authorising in Swagger (`/docs`)**
+
+- Approval on: call `POST /auth/login`, press Approve in the email, call `POST /auth/login/claim`, then click Authorize and paste the `access_token` into the **HTTPBearer** box (only the token, without the word Bearer). The page remembers it after a refresh.
+- Approval off: the Authorize dialog also has a password form (email in the "username" box). It calls `POST /auth/token`, which does the same as `/auth/login` but takes a form, and answers 403 while approval is on. Leave `client_id` and `client_secret` empty.
+- The access token lasts `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` (30). Renew it with `POST /auth/refresh` and the `refresh_token` (valid 14 days, replaced on each use). For local testing a longer value such as 1440 in your own `.env` saves repeated logins.
+
+## Sign in with Google or Microsoft
+
+People can register and sign in with a Google or Microsoft account instead of a password. It uses the same Google and Microsoft apps as the mail setup, with two extra redirect URIs. The ordinary email-and-password register, verification and password-reset flows still work, and their emails now go out through the connected mail account.
+
+**Rules**
+
+- An existing user is matched by email address and signed in. A new user is created on first sign-in under the same rules as registration: the address must belong to an active person in the employee directory (while `REGISTRATION_REQUIRES_DIRECTORY_MATCH=true`), and the role is always `EMPLOYEE`. The address counts as verified.
+- Google must report the address as verified. Microsoft sign-in works only when `MICROSOFT_TENANT_ID` is set to your own tenant, because Microsoft does not vouch for addresses on accounts from other tenants. The Microsoft app registration should accept only accounts in your organisation.
+- `OAUTH_LOGIN_ALLOWED_DOMAINS` (for example `acme.com`) limits which email domains may sign in this way.
+- Accounts created this way have no usable password. The person can set one with "forgot password".
+- Email approval of logins does not apply here; the provider has already verified the person.
+
+**Setup**
+
+1. Google: in the Cloud console, open your OAuth client and add the redirect URI `http://localhost:8001/api/v1/auth/oauth/google/callback`. Basic sign-in scopes (`openid`, `email`, `profile`) need no extra approval. While the app is in Testing, only listed test users can sign in.
+2. Microsoft: in the app registration, under Authentication add the Web redirect URI `http://localhost:8001/api/v1/auth/oauth/microsoft/callback`. Under API permissions make sure the delegated `openid`, `email`, `profile` and `User.Read` permissions are present.
+3. In `.env` set `GOOGLE_LOGIN_REDIRECT_URI` and `MICROSOFT_LOGIN_REDIRECT_URI` to those two addresses exactly, and optionally `OAUTH_LOGIN_ALLOWED_DOMAINS`. Then run `docker compose up -d`.
+
+**How the front end uses it**
+
+1. A "Sign in with Google" button sends the browser to `GET /api/v1/auth/oauth/google/start` (or `microsoft`).
+2. After sign-in the browser lands on `FRONTEND_BASE_URL/auth/callback?code=...`. The code works once and expires after two minutes.
+3. That page calls `POST /api/v1/auth/oauth/exchange` with `{"code": "..."}` and receives the normal access and refresh tokens, so tokens never appear in a URL.
+4. If sign-in fails, the browser shows a short explanation page instead.
+
+**Testing without a front end**
+
+1. Open `http://localhost:8001/api/v1/auth/oauth/google/start` in a browser and sign in with a directory account.
+2. The browser is sent to `http://localhost:3000/auth/callback?code=...`. That page will not load without a front end, but the address bar holds the code. Copy it.
+3. In Swagger, call `POST /auth/oauth/exchange` with that code within two minutes. You get tokens; click Authorize and call `GET /auth/me` to confirm who you are.
+4. Try the failure cases: an account whose address is not in the directory (403), reusing the same code (400), and opening the callback URL in a different browser (400).
+
 ## Key configuration
 
 | Setting | Default | Effect |
@@ -74,6 +169,16 @@ Notes:
 | `LLM_ANALYSIS_CHUNK_OVERLAP_SEGMENTS` | 2 | Segments shared between adjacent windows |
 | `WHISPER_PROVIDER` | `mock` | `mock`, `faster_whisper` or `openai` |
 | `DIARIZATION_PROVIDER` | `mock` | `mock`, `none` or `pyannote` |
+| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE` | `base`, `cpu`, `int8` | Speech model and where it runs (GPU: `large-v3-turbo`, `cuda`, `float16` or `int8_float16`) |
+| `PYANNOTE_MODEL`, `PYANNOTE_AUTH_TOKEN` | community-1, none | Speaker model and the Hugging Face token it needs (accept the model's terms on huggingface.co first) |
+| `HF_TOKEN` | none | Optional Hugging Face token that makes model downloads faster; the same token value works |
+| `SPEAKER_VOICE_THRESHOLD`, `SPEAKER_VOICE_MARGIN` | 0.80, 0.05 | How close a voice must be to a stored profile, and how far ahead of the runner-up |
+| `GOOGLE_LOGIN_REDIRECT_URI`, `MICROSOFT_LOGIN_REDIRECT_URI`, `OAUTH_LOGIN_ALLOWED_DOMAINS` | empty | Sign in with Google or Microsoft: the two callback addresses, and an optional email-domain allow-list |
+| `OTP_TTL_MINUTES`, `OTP_MAX_ATTEMPTS` | 10, 5 | Emailed codes for verification and password reset: how long a code lasts, and how many wrong tries cancel it |
+| `LOGIN_EMAIL_APPROVAL`, `LOGIN_APPROVAL_TTL_MINUTES`, `PUBLIC_BASE_URL` | `false`, 10, `http://localhost:8001` | Every password login must be approved by pressing Approve on an emailed link; how long that link lasts; the address the link opens |
+| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 30 | Access token lifetime (use a long value such as 1440 locally for Swagger testing) |
+| `ROOMS_ENABLED` | `false` | Turns on the native meeting rooms (see `docs/ROOMS.md`) |
+| `COMPOSE_FILE` | none | On Windows with a GPU: `docker-compose.yml;docker-compose.gpu.yml` (`:` instead of `;` on Linux and macOS) |
 | `MAIL_BACKEND` | `log` | `log` writes mail to the container log; `gmail` or `microsoft` sends for real |
 | `EMAIL_MAX_ATTEMPTS` | 6 | Delivery attempts per assignment email |
 | `REMINDER_MAX_LAG_HOURS` | 12 | A reminder later than this is skipped |
@@ -82,7 +187,7 @@ Real transcription and diarization need a build with `INSTALL_ML=true`. See `.en
 
 ## Using the API: end-to-end flow
 
-1. `POST /auth/login`, then authorise in `/docs` with the access token (valid 30 minutes).
+1. Log in with `POST /auth/login`. With `LOGIN_EMAIL_APPROVAL=true` it answers 202 with a `login_id`: press Approve in the emailed link, then call `POST /auth/login/claim`. Authorise in `/docs` by pasting the `access_token` into the HTTPBearer box (valid 30 minutes; renew with `POST /auth/refresh`), or, while approval is off, with the Authorize password form.
 2. `POST /employees` for everyone who will attend, be named or receive tasks (needs an email address).
 3. `POST /meetings` with participants and `recording_consent_confirmed: true`.
 4. `POST /meetings/{id}/upload-audio` (or stream over the WebSocket).
@@ -103,7 +208,7 @@ Real transcription and diarization need a build with `INSTALL_ML=true`. See `.en
 
 **ASR confidence.** Whisper confidence is stored per segment, averaged over a task's evidence, and fed into task scoring. Below 0.70 a task cannot be HIGH. This is a heuristic, not a calibrated probability.
 
-**Voice profiles with consent.** `POST /employees/me/voice-profile/consent` opts in; `DELETE /employees/me/voice-profile` revokes and deletes the embedding. Enrolment happens only after a clear self-introduction matched to a consenting participant, never from a voice-only guess.
+**Voice profiles with consent.** `POST /employees/me/voice-profile/consent` opts in; `DELETE /employees/me/voice-profile` revokes and deletes the embedding. Enrolment happens after a clear self-introduction matched to a consenting participant, never from a voice-only guess; Stage 8 adds enrolment from a recorded sample (below).
 
 **Corrections and feedback.** `POST /meetings/{id}/analysis-feedback` stores a `WRONG` flag or a `CORRECTION` (with a corrected value) against one task or decision. `GET /admin/analysis-feedback/summary` counts them, so accuracy can also be measured on real use. Corrections never silently change the transcript or task.
 
@@ -168,6 +273,81 @@ docker compose exec api python scripts/rescore_accuracy_report.py --input /app/a
 
 The rescore script recalculates from stored model output without calling the LLM again. Inspect every false positive and false negative in the reports.
 
+## What Stage 8 added
+
+The plan changed during Stage 8: Zoom, Meet and Teams integration and transcript import were dropped. The application hosts its own meetings and creates the transcripts itself.
+
+**Native meeting rooms.** The backend is the control plane for LiveKit rooms: join tokens, guest invites, a recording notice with stored acceptance times, lock, mute, remove, co-hosts, a waiting room, chat, live captions, breakout rooms, attendance, one-click instant meetings and a health check. When a meeting ends, the recorded microphones are mixed into one recording and handed to the normal pipeline. Full contract, setup and the test bot: `docs/ROOMS.md`. Turn on with `ROOMS_ENABLED=true` and `docker compose --profile rooms up -d --build`, then check `GET /admin/rooms/health`.
+
+**Per-person tracks.** For recordings that already exist one file per person (for example Zoom's per-participant files), `POST /meetings/{id}/upload-tracks` takes many files at once. Each is tied to an employee by an explicit `speaker_names` entry or by the file name; a name is never guessed, so an unclear one is reported as `AMBIGUOUS` or `UNMATCHED` and must be fixed with `PATCH /meetings/{id}/tracks/{track_id}` before processing (or pass `allow_unresolved_tracks`). Each track is transcribed separately, so the speaker is known and no diarization is needed. The same audio cannot be attached twice, extensions must match the real file type, and uploads are all-or-nothing. A track can start late with `offsets`.
+
+**Voice enrolment from a sample.** After an employee consents (`POST /employees/me/voice-profile/consent`), they upload a short recording of only themselves with `POST /employees/me/voice-profile/sample` (admins can do it for an employee who has consented, at `/employees/{id}/voice-profile/sample`). The worker computes the voice vector with the same pyannote model used on meetings and stores it; the recording is kept, one per employee, so the vector can be rebuilt with `POST /employees/me/voice-profile/rebuild`. Revoking consent deletes both. Progress and failure reasons appear at `GET /employees/me/voice-profile`. A stored vector is used for matching only if the current speech model made it; after changing `PYANNOTE_MODEL` the status shows `needs_rebuild` and the pipeline ignores the old vector until it is rebuilt (or replaced after the person's next self-introduction).
+
+**Do not process.** `PUT /meetings/{id}/do-not-process` refuses uploads, live recording and processing for that meeting, can delete the stored audio, and is audited. The pipeline checks it too, so a job queued a moment earlier stops.
+
+**Migrations.** `st8donotprocess`, `st8tracks`, `st8rooms` and `st8roomsfix20261128`. The last one is a repair: it creates any room tables and columns missing from a database that ran an earlier copy of `st8rooms`, and it does nothing on a database that already has them. Keep it.
+
+## Real transcription on a GPU
+
+Set these in `.env`, then run `docker compose up -d --build` (several GB the first time):
+
+```
+INSTALL_ML=true
+WHISPER_PROVIDER=faster_whisper
+WHISPER_MODEL=large-v3-turbo
+WHISPER_DEVICE=cuda
+WHISPER_COMPUTE_TYPE=int8_float16
+DIARIZATION_PROVIDER=pyannote
+PYANNOTE_AUTH_TOKEN=<Hugging Face token>
+HF_TOKEN=<same token>
+COMPOSE_FILE=docker-compose.yml;docker-compose.gpu.yml
+```
+
+- Check the card is visible with `docker compose exec worker nvidia-smi`. On a 6 GB card use `int8_float16`.
+- The Whisper and pyannote models download on the first run, so the first meeting is slow. The progress figure stays at 20 for the whole transcribing stage.
+- `requirements-ml.txt` pins `av>=14,<19`. PyAV 19 removed an argument that faster-whisper still passes, which fails transcription with `TypeError ... 'metadata_errors'`. Lift the pin when faster-whisper supports PyAV 19.
+- Per-person tracks need no diarization. A single mixed recording needs `DIARIZATION_PROVIDER=pyannote` and, to name speakers, introductions or enrolled voice profiles.
+- With real Whisper, tones and beeps contain no speech and fail with "no speech found". Use real or text-to-speech recordings; `scripts/make_test_tracks.py` makes tones and is only for `WHISPER_PROVIDER=mock`.
+
+## How to test the Stage 8 functions
+
+Make short speech files first. On Windows, in PowerShell (use `$s.GetInstalledVoices() | % { $_.VoiceInfo.Name }` to list voice names):
+
+```powershell
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$s.SelectVoice("Microsoft David Desktop")
+$s.SetOutputToWaveFile((Join-Path (Get-Location) "priya_sample.wav"))
+$s.Speak("Hello, this is a short voice sample for testing. I am recording this so the system can learn how my voice sounds. The weather today is clear, the project is on schedule, and I will send the testing plan by Friday.")
+$s.Dispose()
+```
+
+Use a different voice and file name per person. Computer voices test the plumbing; do at least one run with real people before trusting accuracy.
+
+1. **Tracks.** Create a meeting, `POST /meetings/{id}/consent`, then `upload-tracks` with two differently named files (`Priya Nair.wav`, `Rahul Verma.wav`). `GET /meetings/{id}/tracks` should show `MATCHED`. Also try an unknown file name (`UNMATCHED`, and `/process` refused until fixed), the same file twice (409), and a late joiner with `offsets`. Then `/process` and read `/transcript`: each line should carry the employee of its track.
+2. **Voice enrolment.** As an employee user: consent, upload the sample, and poll `GET /employees/me/voice-profile` until `ENROLLED` with `sample_stored: true`. Call `/rebuild` and confirm it returns to `ENROLLED`. Revoke consent and confirm both the vector and the recording are gone.
+3. **Mixed recording.** With two enrolled voices, add both as participants, upload one recording with both speaking via `upload-audio`, process, then check `/speakers`. Matched lines show `speaker_match_method` of `voice`.
+4. **Do not process.** `PUT /meetings/{id}/do-not-process` with `{"do_not_process": true}`: uploads and `/process` must be refused. Turn it off and confirm they work.
+5. **Rooms.** Enable rooms, check `/admin/rooms/health`, then run `scripts/room_bot.py` with two speech WAVs (16-bit mono PCM; convert with `ffmpeg -i in.m4a -ar 16000 -ac 1 -c:a pcm_s16le out.wav`). After the meeting ends, watch `/meetings/{id}/status` and read the transcript and minutes.
+6. **Analysis.** Put your Gemini key in `.env` (see "Gemini key setup") so tasks, decisions and minutes are real, not the demo output.
+
+## What the email work added
+
+Done and tested against a real Gmail account on 2 December 2026.
+
+- **Codes only.** Email verification and password reset use the six-digit code alone. The older emailed-link tokens, the `AUTH_EMAIL_LINKS`, `VERIFICATION_TOKEN_EXPIRE_HOURS` and `PASSWORD_RESET_EXPIRE_MINUTES` settings, and the `user_tokens` table are gone (migration `dropusertokens20261202`). Old lines for those settings in a `.env` are ignored.
+- **Resend works for verified accounts too**, and every mail sent logs its recipient and provider message id; a skipped resend logs the reason.
+- **Login approval by email link** (`LOGIN_EMAIL_APPROVAL`): `POST /auth/login` returns 202, the person presses Approve in the email, `POST /auth/login/claim` returns the tokens. The state lives in Redis (`app/services/login_approval_service.py`; helpers and page text in `login_approval_logic.py`). `/auth/login/claim` has its own limit of 60 requests per minute.
+- **Swagger authorisation.** `POST /auth/token` backs the Authorize password form, the login survives a page refresh, and an HTTPBearer box takes a pasted token.
+- **Clearer code error.** A wrong email, a wrong code and an expired code give one message that names both possibilities, without revealing which accounts exist.
+
+**How to test the email functions** (after `docker compose up -d --build`; the migration runs on start, or `docker compose exec api alembic upgrade head`):
+
+1. Codes, with approval off. Register an unverified user and look for `sent 'Your MeetFlow verification code' e-mail to ...` in `docker compose logs api`; the message is in the inbox, spam, or the Sent folder of the connected account. Verify with `{email, code}` (a wrong code answers 400), call `resend-verification` on a verified account and on an unverified one, then run `forgot-password` and `reset-password`.
+2. Swagger. Authorize with the password form, call `GET /auth/me`, refresh the page and confirm you are still authorised.
+3. Approval. Set `LOGIN_EMAIL_APPROVAL=true` and `PUBLIC_BASE_URL` in `.env`, then `docker compose up -d api`. `POST /auth/login` answers 202; `POST /auth/login/claim` answers 409 before approval; open the link and press Approve; claim again for tokens; paste the `access_token` into HTTPBearer and call `GET /auth/me`.
+4. Failure cases: a second claim answers 410, reopening an approved link answers 400, and the Authorize password form answers 403 while approval is on.
+
 ## Measured results (Gemini 3.1 Flash Lite)
 
 | Benchmark | Size | Result |
@@ -190,23 +370,22 @@ Read these numbers with care:
 **Stage 6 follow-ups (small, worth doing before claiming accuracy):**
 
 - Grow the labelled accuracy and verification sets and hold some cases out from tuning.
-- Run with a real Whisper and pyannote build (`INSTALL_ML=true`) and check real speech, Hindi-English mixing, ASR confidence and voice enrolment.
 - Test chunking on a genuinely long recording, not only on small chunk sizes.
 - Run database-backed integration tests (the unit tests do not touch PostgreSQL); planned for Stage 9.
 - Use a stronger or paid model for the final accuracy report if the judges score accuracy.
+
+**Email: done.** Gmail sending, emailed codes and email approval of logins work against a real Gmail account (see "What the email work added"). Microsoft Graph sending uses the same code path but has not been run against a real account.
 
 **Next stages (backend only; a separate team builds the front end):**
 
 | Stage | Tier | Contents |
 | --- | --- | --- |
-| 7 | Must | Search and history, dashboard and analytics, "needs attention" queue, one-click acknowledge links, editable transcript corrections, live status updates, consistent error format and request IDs, API examples, Postman collection, integration guide, seed script |
-| 8 | Must | Meeting-platform layer (Zoom first), transcript import (Zoom, Teams, Meet), per-meeting "do not process" |
 | 9 | Must | Database-backed integration and end-to-end tests, production Docker config, rate limiting on all endpoints, retention, backups and alerts, one-command demo with a measured-accuracy report |
-| 10 | Should | Privacy and security: export and deletion, two-factor, SSO, encrypted audio, redaction |
+| 10 | Should | Privacy and security: export and deletion, app-based two-factor (email approval of logins already exists), SSO, encrypted audio, redaction |
 | 11 | Could | Daily-work integrations: minutes approval, digests, escalation, Slack and Teams, Planner and Jira export, calendar |
 | 12 | Later | "Ask your meetings", semantic search, analytics, subtasks, multi-organisation, meeting bot |
 
-Known limits today: no web front end (email links use `FRONTEND_BASE_URL`), PDF text in Indian scripts needs extra fonts, real Gmail and Microsoft sending, live WebSocket recording and CSV import against real files have not been exercised.
+Known limits today: no web front end (assignment and acknowledge links use `FRONTEND_BASE_URL`; the login approval link opens this API), PDF text in Indian scripts needs extra fonts, Microsoft Graph sending, live WebSocket recording and CSV import against real files have not been exercised, and guests joining rooms from the internet need a public address or a relay (TURN), which is a deployment step.
 
 ## Project layout (inside `backend/`)
 
@@ -217,7 +396,7 @@ Known limits today: no web front end (email links use `FRONTEND_BASE_URL`), PDF 
 - `app/models` database tables; `migrations/` holds the Alembic history
 - `app/evaluation` datasets and scoring code
 - `app/tests` unit tests
-- `scripts/` superuser creation and evaluation tools
-- `docs/` architecture and Stage 6 verification notes
+- `scripts/` superuser creation, evaluation tools, `room_bot.py` (runs a meeting without a front end) and `make_test_tracks.py` (tone files; mock Whisper only)
+- `docs/` architecture, Stage 6 verification notes, `ROOMS.md` (meeting rooms), integration guide, Postman collection
 
 The earlier `STAGE6_*.md` files in this folder are patch notes from the Stage 6 iterations and can be kept as history.
