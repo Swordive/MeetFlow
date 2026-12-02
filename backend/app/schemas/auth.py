@@ -78,3 +78,53 @@ class ActiveUpdate(BaseModel):
 
 class OAuthExchangeRequest(BaseModel):
     code: str = Field(min_length=20, max_length=200)
+
+
+class AccountDeletionRequest(BaseModel):
+    confirmation: str = Field(description="Must be exactly DELETE MY ACCOUNT.")
+
+
+class LoginMfaPending(BaseModel):
+    """Returned after the password/provider check when this account requires an authenticator code."""
+    mfa_required: bool = True
+    challenge_id: str
+    message: str
+    expires_in: int
+
+
+class LoginMfaVerifyRequest(BaseModel):
+    challenge_id: str = Field(min_length=20, max_length=200)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class TotpPasswordRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TotpVerifyRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=32)
+
+
+class TotpDisableRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class TotpStatusResponse(BaseModel):
+    enabled: bool
+    recovery_codes_remaining: int
+    setup_pending: bool
+
+
+class TotpSetupResponse(BaseModel):
+    secret: str
+    provisioning_uri: str
+    issuer: str
+    account: str
+    expires_in: int
+
+
+class TotpRecoveryCodesResponse(BaseModel):
+    recovery_codes: list[str]
+    recovery_codes_remaining: int
+    warning: str

@@ -48,9 +48,14 @@ def _sample_dir(employee_id: uuid.UUID | str) -> Path:
 
 
 def _stored_sample_key(employee_id: uuid.UUID | str) -> str | None:
-    """Storage key of the employee's kept recording, if there is one."""
-    found = sorted(_sample_dir(employee_id).glob("sample.*"))
-    return f"voice_samples/{employee_id}/{found[0].name}" if found else None
+    """Logical storage key of the kept recording, whether legacy plaintext or encrypted."""
+    found = sorted(path for path in _sample_dir(employee_id).glob("sample.*") if path.is_file())
+    if not found:
+        return None
+    name = found[0].name
+    if name.endswith(".enc"):
+        name = name[:-4]
+    return f"voice_samples/{employee_id}/{name}"
 
 
 def delete_stored_sample(employee_id: uuid.UUID | str) -> None:
@@ -58,13 +63,16 @@ def delete_stored_sample(employee_id: uuid.UUID | str) -> None:
     shutil.rmtree(_sample_dir(employee_id), ignore_errors=True)
 
 
-def _promote(employee_id: str, incoming_key: str) -> None:
-    """Make a successfully enrolled upload the employee's kept recording, replacing any earlier one."""
+async def _promote(employee_id: str, incoming_key: str) -> None:
+    """Make a successfully enrolled upload the employee's encrypted kept recording."""
     storage = get_storage()
-    for old in _sample_dir(employee_id).glob("sample.*"):
-        old.unlink(missing_ok=True)
     ext = Path(incoming_key).suffix
-    storage.local_path(incoming_key).replace(storage.path_for(f"voice_samples/{employee_id}/sample{ext}"))
+    destination = f"voice_samples/{employee_id}/sample{ext}"
+    await asyncio.to_thread(storage.move_key, incoming_key, destination)
+    kept_file = _sample_dir(employee_id) / f"sample{ext}.enc"
+    for old in _sample_dir(employee_id).glob("sample.*"):
+        if old != kept_file:
+            old.unlink(missing_ok=True)
 
 
 def _authorise(actor: User, employee_id: uuid.UUID) -> None:
@@ -180,7 +188,8 @@ async def run_enrollment(settings: Settings, employee_id: str, key: str, actor_i
     storage = get_storage()
     workdir = Path(tempfile.mkdtemp(prefix="voice_enroll_"))
     try:
-        src = storage.local_path(key)
+        src = workdir / f"source{Path(key).suffix}"
+        await asyncio.to_thread(storage.materialize_to, key, src)
         info = await asyncio.to_thread(audio_service.probe, src)
         if info.duration is None or info.duration < MIN_SPEECH_SECONDS:
             raise audio_service.AudioError(f"The sample is too short. Record at least {int(MIN_SPEECH_SECONDS)} seconds of you speaking (30-60 s is ideal).")
@@ -211,7 +220,7 @@ async def run_enrollment(settings: Settings, employee_id: str, key: str, actor_i
                             details={"source": "sample", "speech_seconds": round(speech_seconds, 1)})
                 await db.commit()
         if is_new_upload:
-            _promote(employee_id, key)  # the recording becomes the kept backup, replacing any earlier one
+            await _promote(employee_id, key)  # the recording becomes the kept backup, replacing any earlier one
         await _set_status(settings, employee_id, "ENROLLED", f"Voice profile saved from {speech_seconds:.0f} s of speech. The recording is kept so the profile can be rebuilt.")
     except audio_service.AudioError as exc:
         await _set_status(settings, employee_id, "FAILED", str(exc))

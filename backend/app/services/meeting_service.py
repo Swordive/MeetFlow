@@ -275,7 +275,8 @@ async def register_audio(
     try:
         ensure_processing_allowed(meeting, "storing a recording")
         try:
-            info = await asyncio.to_thread(audio_service.probe, storage.local_path(key))
+            async with storage.amaterialize(key) as audio_path:
+                info = await asyncio.to_thread(audio_service.probe, audio_path)
         except audio_service.AudioError as exc:
             raise ServiceError(422, str(exc)) from None
         if info.duration is not None and info.duration > 0 and info.duration > get_settings_hours() * 3600:

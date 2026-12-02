@@ -21,6 +21,7 @@ from app.services.audit_service import audit
 from app.services.errors import ServiceError
 from app.services.queueing import enqueue
 from app.utils.crypto import decrypt_text, encrypt_text
+from app.utils.pii_redaction import redact_structure
 
 log = logging.getLogger(__name__)
 RETRY_DELAYS = (dt.timedelta(minutes=2), dt.timedelta(minutes=10), dt.timedelta(minutes=30))
@@ -482,7 +483,7 @@ async def test_connection(db: AsyncSession, settings: Settings, user, connection
 async def _task_snapshot(db: AsyncSession, task: Task) -> dict:
     project = await db.get(Project, task.project_id) if task.project_id else None
     employee = await db.get(Employee, task.assignee_id) if task.assignee_id else None
-    return {
+    return redact_structure({
         "task_id": str(task.id), "title": task.title, "description": task.description,
         "priority": task.priority.value if hasattr(task.priority, "value") else str(task.priority),
         "status": task.status.value if hasattr(task.status, "value") else str(task.status),
@@ -494,7 +495,7 @@ async def _task_snapshot(db: AsyncSession, task: Task) -> dict:
         "project_code": project.code if project else None,
         "meeting_id": str(task.meeting_id) if task.meeting_id else None,
         "exported_at": dt.datetime.now(dt.UTC).isoformat(),
-    }
+    })
 
 
 async def request_task_export(db: AsyncSession, settings: Settings, user, task_id: uuid.UUID,
@@ -799,7 +800,7 @@ async def deliver_pending_exports(sessions: async_sessionmaker[AsyncSession], se
     for item in claimed:
         try:
             credentials = json.loads(decrypt_text(settings, item.encrypted_credentials))
-            result = await export_to_provider(item.provider, item.config, credentials, item.task_snapshot, transport=transport)
+            result = await export_to_provider(item.provider, item.config, credentials, redact_structure(item.task_snapshot), transport=transport)
             outcome = await _record_export_result(sessions, item, now, result=result, max_attempts=max_attempts)
         except (ValueError, json.JSONDecodeError):
             outcome = await _record_export_result(sessions, item, now, error="Stored credentials are invalid or cannot be decrypted.", max_attempts=max_attempts)

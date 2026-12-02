@@ -38,7 +38,7 @@ def test_tasks_trace_to_meeting_and_evidence():
 
 def test_transcript_keeps_original_and_corrected_text_separate():
     seg = Base.metadata.tables["transcript_segments"]
-    assert "original_text" in seg.c and "corrected_text" in seg.c
+    assert {"original_text", "corrected_text", "redacted_text", "pii_findings", "redaction_version"} <= set(seg.c.keys())
 
 
 def test_duplicate_protection_constraints_present():

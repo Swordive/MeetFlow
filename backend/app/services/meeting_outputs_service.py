@@ -15,6 +15,7 @@ from app.services.document_service import EXTENSIONS, MEDIA_TYPES
 from app.services.errors import ServiceError
 from app.services.mom_approval_service import approval_read, ensure_review_access
 from app.utils.storage import get_storage
+from app.utils.pii_redaction import effective_transcript_text, redact_pii
 from app.utils.validators import safe_filename
 
 
@@ -32,7 +33,7 @@ async def _decision_reads(db: AsyncSession, decisions: list[MeetingDecision]) ->
             evidence.append(DecisionEvidenceRead(
                 segment_id=e.segment_id, start_time=e.start_time, end_time=e.end_time,
                 speaker_label=s.speaker_label if s else None,
-                text=(s.corrected_text if s and s.corrected_text is not None else (s.original_text if s else None))))
+                text=(effective_transcript_text(s) if s else None)))
         out.append(DecisionRead(id=d.id, meeting_id=d.meeting_id, kind=d.kind, text=d.text, confidence=d.confidence,
                                 position=d.position, verification_status=d.verification_status,
                                 verification_reason=d.verification_reason, verification_quote=d.verification_quote,
@@ -107,7 +108,7 @@ async def get_document_file(db: AsyncSession, meeting: Meeting, fmt: DocumentFor
     storage = get_storage()
     if doc is None or not storage.exists(doc.storage_key):
         raise ServiceError(404, f"No {fmt.value} minutes have been generated for this meeting yet.")
-    name = f"{safe_filename('Minutes - ' + meeting.title)}.{EXTENSIONS[fmt.value]}"
+    name = f"{safe_filename('Minutes - ' + redact_pii(meeting.title).text)}.{EXTENSIONS[fmt.value]}"
     return storage.local_path(doc.storage_key), name, MEDIA_TYPES[fmt.value]
 
 decision_reads = _decision_reads  # public alias used by the search service

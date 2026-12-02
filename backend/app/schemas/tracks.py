@@ -1,7 +1,9 @@
 import datetime as dt
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
+
+from app.utils.pii_redaction import redact_pii
 
 
 class TrackRead(BaseModel):
@@ -19,6 +21,10 @@ class TrackRead(BaseModel):
     duration_seconds: float | None
     size_bytes: int
     created_at: dt.datetime
+
+    @field_serializer("original_filename", "speaker_name", "employee_name", "speaker_label")
+    def _redact_track_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class TrackUploadResult(BaseModel):

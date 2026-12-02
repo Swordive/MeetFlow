@@ -81,7 +81,7 @@ async def resume_session(db: AsyncSession, user: User, meeting_id: uuid.UUID, se
         raise ServiceError(403, "This live session belongs to someone else.")
     # Trust the file on disk over the counters: a crash may have lost the last counter update.
     storage = get_storage()
-    session.bytes_received = storage.size(session.storage_key) if storage.exists(session.storage_key) else 0
+    session.bytes_received = await asyncio.to_thread(storage.size, session.storage_key) if storage.exists(session.storage_key) else 0
     await db.commit()
     return session
 
@@ -117,6 +117,7 @@ async def finish_session(
     try:
         validate_audio_upload(f"live.{ext}", storage.read_head(session.storage_key), settings.allowed_audio_extension_set)
         sha = await asyncio.to_thread(storage.sha256_of, session.storage_key)
+        await asyncio.to_thread(storage.finalize, session.storage_key)
         audio = await meeting_service.register_audio(  # deletes the file itself if it rejects the recording
             db, user, meeting, session.storage_key, f"live-{session.id.hex[:8]}.{ext}", session.mime_type,
             storage.size(session.storage_key), sha, ip)

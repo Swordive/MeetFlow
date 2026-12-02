@@ -4,9 +4,10 @@ import uuid
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
 from app.models.enums import NotificationType, OAuthProvider
+from app.utils.pii_redaction import redact_structure
 
 
 class SettingsRead(BaseModel):
@@ -125,6 +126,10 @@ class AuditLogRead(BaseModel):
     ip_address: str | None
     details: dict | None
     created_at: dt.datetime
+
+    @field_serializer("details")
+    def _redact_audit_details(self, value: dict | None):
+        return redact_structure(value) if value is not None else None
 
 
 class IntegrationRead(BaseModel):

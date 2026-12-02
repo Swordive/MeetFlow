@@ -4,7 +4,7 @@ Turns a recorded meeting into documentation and tracked work, *from conversation
 
 The LLM extracts information; the backend decides. Raw model output never directly creates a task or sends an email.
 
-Status as of 3 December 2026: Stages 1–9 are implemented for the hackathon/local-demo scope, and all six Stage 11 daily-work integration features (11.1–11.6) are implemented in the backend. Stage 10 is intentionally deferred for later planning; Stage 12 remains a future product backlog. Stage 9 added database-backed integration tests ([`backend/docs/TESTING.md`](backend/docs/TESTING.md)), a production Docker configuration and rate limiting ([`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md)), plus a one-command demo with a measured-accuracy report (see "Hackathon demo"). Gmail sending, emailed verification/reset codes and email approval of logins have been exercised against a real Gmail account. Stage 11 adds versioned MoM approval and evidence-grounded revision, daily digests, task escalation, Slack/Teams notifications, Planner/Jira task export, and Google/Outlook calendar sync; each feature has its own implementation guide under `backend/docs/`. The project is backend-only: every command below is run from `backend/`, and paths such as `app/`, `scripts/` and `docs/` are relative to that directory.
+Status as of 3 December 2026: **backend implementation complete**. Stages 1–11 are implemented, including all five Stage 10 privacy/security workstreams (10.1–10.5) and all six Stage 11 daily-work integrations (11.1–11.6). This repository contains the backend; the API and Swagger documentation are the current interface, while a separate front end can consume the APIs. Stage-specific implementation notes are kept under `backend/docs/`. Stage 9 added database-backed integration tests ([`backend/docs/TESTING.md`](backend/docs/TESTING.md)), production Docker guidance and rate limiting ([`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md)), and a one-command demo with a measured-accuracy report (see "Hackathon demo"). Gmail sending and several email-authentication flows have been exercised against a real Gmail account. The backend feature roadmap is closed; no further backend feature stages are planned. Deployment, credential setup, backups and real-provider acceptance remain environment-specific operational responsibilities, not unfinished implementation stages. Every command below is run from `backend/`, and paths such as `app/`, `scripts/` and `docs/` are relative to that directory.
 
 
 ## Overview
@@ -17,7 +17,7 @@ FastAPI + Celery + PostgreSQL + Redis, run with Docker Compose.
 - **Data and queues:** PostgreSQL, Redis, Celery (worker plus scheduler)
 - **Speech:** faster-whisper or OpenAI-compatible Whisper; pyannote.audio for diarization; a mock provider for demos
 - **LLM:** any OpenAI-compatible API (currently Google Gemini through its OpenAI-compatible endpoint), or a built-in mock
-- **Security:** argon2 passwords, JWT access tokens, rotating refresh tokens, emailed one-time codes, optional email approval of every login
+- **Security:** Argon2 passwords, JWT access tokens with account-level invalidation, rotating refresh tokens, email verification/reset codes, optional email login approval, TOTP two-factor authentication, hardened Google/Microsoft OAuth (PKCE and single-use state), encrypted OAuth/TOTP credentials, encrypted audio at rest, transcript PII redaction and endpoint rate limiting
 
 ## Quick start
 
@@ -149,7 +149,7 @@ Notes:
 
 ## Sign in with Google or Microsoft
 
-People can register and sign in with a Google or Microsoft account instead of a password. It uses the same Google and Microsoft apps as the mail setup, with two extra redirect URIs. The ordinary email-and-password register, verification and password-reset flows still work, and their emails now go out through the connected mail account.
+People can register and sign in with a Google or Microsoft account instead of a password. It uses the same Google and Microsoft apps as the mail setup, with separate sign-in redirect URIs. The flow uses OAuth Authorization Code with PKCE (`S256`), a browser-bound nonce cookie, and server-side single-use state with a ten-minute expiry. The provider callback exchanges the code server-side; the front end receives a short-lived one-time exchange code rather than access/refresh tokens in the URL. The ordinary email-and-password registration, verification and password-reset flows remain available.
 
 **Rules**
 
@@ -157,7 +157,7 @@ People can register and sign in with a Google or Microsoft account instead of a 
 - Google must report the address as verified. Microsoft sign-in works only when `MICROSOFT_TENANT_ID` is set to your own tenant, because Microsoft does not vouch for addresses on accounts from other tenants. The Microsoft app registration should accept only accounts in your organisation.
 - `OAUTH_LOGIN_ALLOWED_DOMAINS` (for example `acme.com`) limits which email domains may sign in this way.
 - Accounts created this way have no usable password. The person can set one with "forgot password".
-- Email approval of logins does not apply here; the provider has already verified the person.
+- Email approval of logins does not apply to OAuth sign-in; the provider has already verified the person. If the account has TOTP enabled, however, OAuth exchange returns an MFA challenge and the user must complete it before receiving a session.
 
 **Setup**
 
@@ -170,7 +170,7 @@ People can register and sign in with a Google or Microsoft account instead of a 
 1. A "Sign in with Google" button sends the browser to `GET /api/v1/auth/oauth/google/start` (or `microsoft`).
 2. After sign-in the browser lands on `FRONTEND_BASE_URL/auth/callback?code=...`. The code works once and expires after two minutes.
 3. That page calls `POST /api/v1/auth/oauth/exchange` with `{"code": "..."}` and receives the normal access and refresh tokens, so tokens never appear in a URL.
-4. If sign-in fails, the browser shows a short explanation page instead.
+4. If sign-in fails, the browser shows a short explanation page instead. OAuth state is consumed once. A sign-in already in progress during deployment of the PKCE changes may need to be restarted.
 
 **Testing without a front end**
 
@@ -194,7 +194,8 @@ People can register and sign in with a Google or Microsoft account instead of a 
 | `PYANNOTE_MODEL`, `PYANNOTE_AUTH_TOKEN` | community-1, none | Speaker model and the Hugging Face token it needs (accept the model's terms on huggingface.co first) |
 | `HF_TOKEN` | none | Optional Hugging Face token that makes model downloads faster; the same token value works |
 | `SPEAKER_VOICE_THRESHOLD`, `SPEAKER_VOICE_MARGIN` | 0.80, 0.05 | How close a voice must be to a stored profile, and how far ahead of the runner-up |
-| `GOOGLE_LOGIN_REDIRECT_URI`, `MICROSOFT_LOGIN_REDIRECT_URI`, `OAUTH_LOGIN_ALLOWED_DOMAINS` | empty | Sign in with Google or Microsoft: the two callback addresses, and an optional email-domain allow-list |
+| `GOOGLE_LOGIN_REDIRECT_URI`, `MICROSOFT_LOGIN_REDIRECT_URI`, `OAUTH_LOGIN_ALLOWED_DOMAINS` | empty | Google/Microsoft sign-in callbacks and optional email-domain allow-list; production callbacks must use HTTPS |
+| `TOTP_LOGIN_CHALLENGE_TTL_SECONDS`, `TOTP_LOGIN_CHALLENGE_MAX_ATTEMPTS` | 300, 5 | MFA challenge lifetime and maximum verification attempts |
 | `OTP_TTL_MINUTES`, `OTP_MAX_ATTEMPTS` | 10, 5 | Emailed codes for verification and password reset: how long a code lasts, and how many wrong tries cancel it |
 | `LOGIN_EMAIL_APPROVAL`, `LOGIN_APPROVAL_TTL_MINUTES`, `PUBLIC_BASE_URL` | `false`, 10, `http://localhost:8001` | Every password login must be approved by pressing Approve on an emailed link; how long that link lasts; the address the link opens |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 30 | Access token lifetime (use a long value such as 1440 locally for Swagger testing) |
@@ -205,7 +206,8 @@ People can register and sign in with a Google or Microsoft account instead of a 
 | `MAIL_BACKEND` | `log` | `log` writes mail to the container log; `gmail` or `microsoft` sends for real |
 | `EMAIL_MAX_ATTEMPTS` | 6 | Delivery attempts per assignment email |
 | `REMINDER_MAX_LAG_HOURS` | 12 | A reminder later than this is skipped |
-| `TOKEN_ENCRYPTION_KEY` | empty | Fernet key for stored OAuth tokens, chat webhook URLs and external integration credentials; required when those connections are used |
+| `TOKEN_ENCRYPTION_KEY` | empty | Fernet key for stored OAuth tokens, chat webhook URLs, external integration credentials and TOTP secrets; keep it stable |
+| `AUDIO_ENCRYPTION_KEY` | empty | Dedicated Fernet key for encrypted application-managed audio and voice samples; required for protected audio writes |
 | `DAILY_DIGEST_ENABLED`, `DAILY_DIGEST_SEND_HOUR`, `DAILY_DIGEST_MAX_ATTEMPTS` | `true`, `9`, `3` | Daily employee digest switch, organisation-local send hour and retry budget |
 | `CHAT_WEBHOOK_MAX_ATTEMPTS`, `CHAT_WEBHOOK_BATCH_SIZE` | `5`, `50` | Slack/Teams outbox retry budget and worker batch size |
 | `TASK_EXPORT_MAX_ATTEMPTS`, `TASK_EXPORT_BATCH_SIZE` | `3`, `20` | Planner/Jira export retry budget and worker batch size |
@@ -215,7 +217,7 @@ Real transcription and diarization need a build with `INSTALL_ML=true`. See `.en
 
 ## Using the API: end-to-end flow
 
-1. Log in with `POST /auth/login`. With `LOGIN_EMAIL_APPROVAL=true` it answers 202 with a `login_id`: press Approve in the emailed link, then call `POST /auth/login/claim`. Authorise in `/docs` by pasting the `access_token` into the HTTPBearer box (valid 30 minutes; renew with `POST /auth/refresh`), or, while approval is off, with the Authorize password form.
+1. Log in with `POST /auth/login`. If TOTP is enabled, complete the returned MFA challenge with `POST /auth/login/2fa` before receiving tokens. With `LOGIN_EMAIL_APPROVAL=true`, password login then requires pressing Approve in the emailed link and calling `POST /auth/login/claim`. Authorise in `/docs` by pasting the `access_token` into the HTTPBearer box (valid 30 minutes; renew with `POST /auth/refresh`), or, while approval is off and TOTP is not pending, with the Authorize password form.
 2. `POST /employees` for everyone who will attend, be named or receive tasks (needs an email address).
 3. `POST /meetings` with participants and `recording_consent_confirmed: true`.
 4. `POST /meetings/{id}/upload-audio` (or stream over the WebSocket).
@@ -229,15 +231,15 @@ Real transcription and diarization need a build with `INSTALL_ML=true`. See `.en
 Run this from the `backend/` folder on Windows cmd (or any terminal with Docker Compose):
 
 ```cmd
-docker compose -p backend-test -f docker-compose.test.yml run --rm --build tests
+docker compose -f docker-compose.test.yml run --rm --build tests
 ```
 
-The `backend-test` project name gives the disposable test stack its own containers and network, separate from the development stack. The test compose file starts an isolated PostgreSQL database and Redis service; it does not use the development database. The suite includes unit tests and PostgreSQL-backed API/integration tests. The LLM, speech and mail providers are mocked in tests, so the suite verifies application behaviour and integration plumbing, not live provider quality or third-party account permissions.
+The test Compose file starts dedicated PostgreSQL and Redis test services (`db-test` and `redis-test`); the suite does not use the development database. The suite includes unit tests and PostgreSQL-backed API/integration tests. The LLM, speech and mail providers are mocked in tests, so the suite verifies application behaviour and integration plumbing, not live provider quality or third-party account permissions. Compose may print an orphan-container warning when the normal development stack is already running; that warning alone does not mean the tests failed.
 
 When you want to remove the disposable test services and volumes afterwards:
 
 ```cmd
-docker compose -p backend-test -f docker-compose.test.yml down -v
+docker compose -f docker-compose.test.yml down -v
 ```
 
 For test design and fixture details, see [`backend/docs/TESTING.md`](backend/docs/TESTING.md).
@@ -411,40 +413,135 @@ Read these numbers with care:
 - The verification score went from 0.85 (first field run) to 0.92 to 1.0 across three runs, and a scope guard was added in response to a failure seen in that same 13-case set. Treat the latest 1.0 as tuned on its own test set and add held-out cases before quoting it.
 - Verification counts in the accuracy report show workflow coverage, not verifier accuracy.
 
+## Stage 10: Privacy and security (complete)
+
+Stage 10 is implemented across five workstreams. The implementation guides contain the full endpoint contracts, configuration instructions and operational details:
+
+- [`docs/STAGE10_1_ACCOUNT_PRIVACY.md`](backend/docs/STAGE10_1_ACCOUNT_PRIVACY.md)
+- [`docs/STAGE10_2_TOTP_2FA.md`](backend/docs/STAGE10_2_TOTP_2FA.md)
+- [`docs/STAGE10_3_ENCRYPTED_AUDIO.md`](backend/docs/STAGE10_3_ENCRYPTED_AUDIO.md)
+- [`docs/STAGE10_4_PII_REDACTION.md`](backend/docs/STAGE10_4_PII_REDACTION.md)
+- [`docs/STAGE10_5_SSO_HARDENING.md`](backend/docs/STAGE10_5_SSO_HARDENING.md)
+
+### 10.1 Account data export and privacy-preserving deletion
+
+- `GET /api/v1/auth/account/export` returns a JSON export containing the authenticated account profile, linked employee-directory record (if any), meetings and tasks directly created by that account, and audit history. Password hashes and authentication tokens are not exported. The export does not package original audio files or every organisation record in which the employee appears.
+- `DELETE /api/v1/auth/account` requires an authenticated session, a login within the preceding ten minutes, and the exact confirmation body `{"confirmation":"DELETE MY ACCOUNT"}`.
+- Deletion follows retention policy **B: anonymise the login account and preserve organisational records**. The login email is replaced by a unique non-routable address, the password is replaced with an unusable random credential, the account is disabled and soft-deleted, and its employee link is detached. Refresh tokens, live-session rows and personal notifications are removed; a deletion audit event is recorded.
+- Meetings, recordings, transcripts, tasks, task history, the employee directory record and organisation-level integrations are retained. Historical references keep pointing to the stable anonymised user UUID. This does not erase a person's identity from audio, transcripts or the employee directory; organisations still need an appropriate retention schedule and legal-hold policy.
+
+### 10.2 Authenticator-app two-factor authentication
+
+MeetFlow supports RFC 6238 TOTP (six digits, 30-second periods, one adjacent time-step of clock tolerance) for password and Google/Microsoft sign-ins. A successfully used TOTP time-step cannot be replayed.
+
+Authenticated management endpoints are under `/api/v1/auth`:
+
+1. `GET /2fa/status` reports whether TOTP is enabled and how many recovery codes remain.
+2. `POST /2fa/setup` accepts the current password and creates a pending enrollment with a Base32 secret and `otpauth://` provisioning URI. Pending setup expires after ten minutes; a client can render the URI as a QR code.
+3. `POST /2fa/enable` verifies the first authenticator code and returns ten recovery codes. They are shown once; only their hashes are stored.
+4. `POST /2fa/disable` requires the current password plus a TOTP or unused recovery code.
+5. `POST /2fa/recovery-codes/regenerate` requires the current password plus a TOTP or unused recovery code, invalidates the previous set, and returns ten replacements.
+
+When TOTP is enabled, password login or OAuth exchange returns HTTP `202` with an MFA challenge. `POST /login/2fa` accepts the challenge ID and a TOTP or unused recovery code. Challenges expire after five minutes and allow five attempts. Password login with email approval enabled completes TOTP before the email-approval step; OAuth continues to skip optional email approval but still requires TOTP. Enabling/disabling TOTP invalidates previously issued access sessions and revokes refresh sessions.
+
+`TOKEN_ENCRYPTION_KEY` must be configured and kept stable because TOTP secrets are Fernet-encrypted with the same persistent key used for stored integration credentials. OAuth-only accounts need to establish a password through the existing password-reset flow before enrolling, because enrollment re-authenticates with the current password. The API returns a provisioning URI, not a QR image.
+
+### 10.3 Encrypted audio storage
+
+Application-managed audio is encrypted at rest using authenticated AES-256-GCM in 1 MiB frames. An authenticated footer verifies the byte count, frame count and plaintext SHA-256 digest. PostgreSQL continues to store the same logical storage key; the encrypted file is stored as `<logical-key>.enc`.
+
+Protected storage prefixes are:
+
+- `audio/`: uploaded meeting recordings;
+- `tracks/`: separate speaker tracks;
+- `live/`: resumable live recordings;
+- `processed/`: normalised/processed WAV files; and
+- `voice_samples/`: retained employee voice-enrolment samples.
+
+During transcription and diarisation, audio is decrypted into a task-scoped temporary working directory, which is removed when the pipeline finishes or fails. Missing encryption configuration fails closed for new protected-media writes. Legacy plaintext files remain readable for compatibility until migrated.
+
+Generate and persist a dedicated Fernet key as `AUDIO_ENCRYPTION_KEY` (separate from `TOKEN_ENCRYPTION_KEY`):
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Back up this key separately from the database and storage volume. Do not regenerate it during routine deployments; losing it makes encrypted audio unrecoverable. Before migrating existing files, back up `STORAGE_PATH` and stop writers:
+
+```bash
+docker compose stop api worker scheduler
+docker compose run --rm --no-deps api python scripts/encrypt_existing_audio.py
+docker compose up -d api worker scheduler
+```
+
+The migration encrypts files under the protected prefixes, removes a plaintext original only after its encrypted replacement has been written successfully, and leaves database rows/logical keys unchanged. Do not run it concurrently with uploads, live recording, voice enrolment or meeting processing. LiveKit egress still writes temporary per-microphone captures to the separate `ROOM_RECORDINGS_DIR` volume before the mixed recording is ingested; protect that temporary volume with host/disk encryption and restrictive filesystem permissions.
+
+### 10.4 PII detection and transcript redaction
+
+Transcript segments retain the raw ASR source and correction history in the database, while effective redacted text is used for normal API presentation and downstream analysis. The added fields are `redacted_text`, `pii_findings` (category and character offsets, not the matched value) and `redaction_version`. The standard transcript API keeps its existing field names for client compatibility but serialises redacted values, and includes `pii_detected` and `redaction_types` metadata.
+
+The deterministic pattern-based detectors cover email addresses, Indian mobile numbers and international numbers with a `+` prefix, PAN-shaped identifiers, labelled Aadhaar/Aadhar/UIDAI/UID numbers, Luhn-valid payment-card numbers and valid IPv4 addresses. This is not general-purpose DLP or named-entity recognition: it does not reliably identify personal names, postal addresses, health information, unlabelled government identifiers or every phone-number format.
+
+Redaction is applied to uploaded and per-speaker transcripts, existing transcript rows (migration backfill), live captions before broadcast, transcript API fields and correction history, transcript search/snippets, LLM analysis and MoM revision input, task/decision evidence, new MoM snapshots/documents, and nested historical response data during API serialisation. Corrections recalculate the redacted representation; raw source text is not overwritten.
+
+The migration adds redaction columns and backfills existing transcript rows in batches of 500. It does **not** rewrite previously generated PDF, DOCX or HTML files. If old minutes contain PII, rerun analysis/minutes generation with `POST /api/v1/meetings/{meeting_id}/process` and `{"from_stage":"ANALYZING","force":true}`, review and approve the new version, and do not redistribute the old file. Raw transcript text remains in the database, so database access controls and backups must be protected accordingly.
+
+### 10.5 SSO hardening and session security
+
+Google and Microsoft sign-in use OAuth Authorization Code with PKCE (`S256`). The verifier is stored server-side in Redis and sent only during provider token exchange. OAuth `state` is signed, tied to a browser-only nonce cookie, stored server-side for ten minutes, and consumed with Redis `GETDEL` before exchanging the provider code. This makes state single-use, including under concurrent callback attempts. Google and Microsoft have separate nonce cookies so simultaneous sign-ins in separate tabs do not overwrite each other; cookies are HttpOnly, SameSite=Lax, route-scoped and Secure in HTTPS/production deployments. OAuth callbacks are rate-limited and provider HTTP clients do not follow redirects.
+
+Google sign-in requires a provider-verified email. Microsoft sign-in remains restricted to the configured organisation tenant; shared tenant aliases such as `common`, `organizations` and `consumers` are rejected. In production, enabled SSO providers require a client ID, client secret and absolute HTTPS callback URL. Production JWT signing is restricted to HMAC SHA-2 (`HS256`, `HS384` or `HS512`).
+
+Password reset increments the account token version and revokes refresh tokens, immediately invalidating previously issued access JWTs. Disabling TOTP also revokes refresh sessions as well as incrementing the token version. No database migration is required for Stage 10.5. Existing users, passwords, OAuth connections, meetings, recordings, transcripts and tasks are not rewritten. OAuth attempts already in progress during deployment may need to be restarted once because pre-deployment pending state has no PKCE verifier.
+
+### Stage 10 configuration and regression testing
+
+| Setting | Purpose |
+| --- | --- |
+| `TOKEN_ENCRYPTION_KEY` | Persistent Fernet key for encrypted OAuth/integration credentials and TOTP secrets. Do not rotate without a re-encryption plan. |
+| `AUDIO_ENCRYPTION_KEY` | Dedicated persistent Fernet key for application-managed audio at rest. Back it up separately. |
+| `TOTP_LOGIN_CHALLENGE_TTL_SECONDS`, `TOTP_LOGIN_CHALLENGE_MAX_ATTEMPTS` | MFA challenge lifetime (default 300 seconds) and attempt limit (default 5). |
+| `GOOGLE_LOGIN_REDIRECT_URI`, `MICROSOFT_LOGIN_REDIRECT_URI` | OAuth callback URLs; production callbacks must use HTTPS. |
+| `MICROSOFT_TENANT_ID` | Specific Microsoft organisation tenant used to validate Microsoft sign-in. |
+| `JWT_ALGORITHM` | Production signing algorithm; restricted to `HS256`, `HS384` or `HS512`. |
+
+Run the full regression suite from `backend/` after applying security changes:
+
+```bash
+docker compose -f docker-compose.test.yml run --rm --build tests
+```
+
 ## Stage 11: Daily-work integrations (implemented)
 
 Stage 11 is implemented in the backend. It adds minutes approval and AI-assisted revision, daily work digests, task escalation, Slack and Microsoft Teams notifications, Microsoft Planner and Jira task export, and Google Calendar and Microsoft Outlook Calendar integration. These are backend/API capabilities; administration is currently through the API. See the `backend/docs/STAGE11_*.md` guides for setup and usage details.
 
-## Remaining stages and roadmap
+## Backend completion
 
-**Next stages (backend only; a separate team builds the front end):**
+The backend feature implementation is complete: Stages 1–11 are implemented, including Stage 10 privacy/security and Stage 11 daily-work integrations. No further backend feature stages are planned. The repository is now in maintenance and deployment mode rather than an active feature-development roadmap.
 
-| Stage | Tier | Contents |
-| --- | --- | --- |
-| 10 | Should (deferred) | Privacy and security: export and deletion, app-based two-factor authentication, SSO, encrypted audio, and redaction. Scope and acceptance criteria to be decided when this stage resumes. |
-| 12 | Later | Ask your meetings, semantic search, analytics, subtasks, multi-organisation support, and meeting bot. |
+A separate front end may be built against the documented API, but it is outside this backend repository's implementation scope.
 
-## Remaining work and known limits
+## Operational notes and known limits
 
-**Evaluation follow-ups**
+**Evaluation and measurement notes**
 
 - Grow the labelled accuracy and verification datasets and hold cases out from prompt tuning. The current datasets are small and synthetic; reported scores are diagnostics, not production accuracy guarantees.
 - Test transcript chunking on genuinely long recordings, not only with small configured chunk sizes.
 - Use a stronger or paid model and a held-out dataset for any final accuracy report where model quality is being evaluated.
 
-**Operations follow-ups**
+**Deployment and operations**
 
 - Audio/log/token retention policies, scheduled database backups with a tested restore, and alerts for stuck jobs, failing mail or stale backups remain operational follow-ups. `backend/docs/DEPLOYMENT.md` includes deployment guidance and a manual `pg_dump` command.
 - Test the production Compose/TLS setup on a separate machine before relying on it; the main demonstrated workflow is a localhost setup.
 - Complete live-provider acceptance checks in the actual organisation tenants: Microsoft Graph mail, Slack/Teams webhooks, Planner, Jira and both calendar providers require real credentials, permissions and destination resources.
 
-**Product limits**
+**Known product boundaries**
 
 - There is no web front end in this repository. The API and Swagger docs are the current interface; a separate front-end project is needed for employee and administrator screens. Assignment and acknowledgement links use `FRONTEND_BASE_URL`; the login approval link opens the API.
 - Calendar sync is explicitly one-way and manager-triggered. It targets one primary calendar per connection, checks conflicts only on that connected account's primary calendar, and does not import external changes.
 - Planner/Jira exports are one-way snapshots, not continuous bidirectional sync. Employee assignment requires explicit external-user mappings.
 - PDF text in Indian scripts may need additional fonts. Guests joining meeting rooms from the public internet need a public address or a relay (TURN).
-- Stages 10 and 12 remain unimplemented; see the roadmap table above.
+- Backend feature development is complete. Remaining responsibilities are environment-specific deployment, operations and any separately scoped front-end implementation.
 
 ## Project layout (inside `backend/`)
 
@@ -456,7 +553,7 @@ Stage 11 is implemented in the backend. It adds minutes approval and AI-assisted
 - `docker-compose.yml` development, `docker-compose.prod.yml` production (with `deploy/Caddyfile`), `demo.cmd` one-command demo
 - `app/models` database tables; `migrations/` holds the Alembic history
 - `app/evaluation` datasets and scoring code
-- `app/tests` unit tests; `app/tests/integration` database-backed tests (run with `docker compose -p backend-test -f docker-compose.test.yml run --rm --build tests`)
+- `app/tests` unit tests; `app/tests/integration` database-backed tests (run with `docker compose -f docker-compose.test.yml run --rm --build tests`)
 - `scripts/` superuser creation, `seed_demo.py`, `demo_run.py` and `demo_report.py` (the demo), `check_production.py`, evaluation tools, `room_bot.py` (runs a meeting without a front end) and `make_test_tracks.py` (tone files; mock Whisper only)
 - `docs/` architecture, `TESTING.md`, `DEPLOYMENT.md`, Stage 6 verification notes, `ROOMS.md` (meeting rooms), integration guide, Postman collection
 

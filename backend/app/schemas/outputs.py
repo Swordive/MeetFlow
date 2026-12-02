@@ -2,9 +2,10 @@ import datetime as dt
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer, field_validator
 
 from app.models.enums import ConfidenceBand, DecisionKind, DocumentFormat, EvidenceRole, TaskPriority, TaskStatus
+from app.utils.pii_redaction import redact_pii, redact_structure
 
 
 class DecisionEvidenceRead(BaseModel):
@@ -13,6 +14,14 @@ class DecisionEvidenceRead(BaseModel):
     end_time: float | None
     speaker_label: str | None = None
     text: str | None = None
+
+    @field_serializer("speaker_label")
+    def _redact_speaker_label(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
+    @field_serializer("text")
+    def _redact_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class DecisionRead(BaseModel):
@@ -28,6 +37,14 @@ class DecisionRead(BaseModel):
     verification_details: dict = Field(default_factory=dict)
     evidence: list[DecisionEvidenceRead] = []
 
+    @field_serializer("text", "verification_reason", "verification_quote")
+    def _redact_decision_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
+    @field_serializer("verification_details")
+    def _redact_decision_details(self, value: dict) -> dict:
+        return redact_structure(value)
+
 
 class TaskEvidenceRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -37,6 +54,10 @@ class TaskEvidenceRead(BaseModel):
     start_time: float | None
     end_time: float | None
     excerpt: str | None
+
+    @field_serializer("excerpt")
+    def _redact_excerpt(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class TaskRead(BaseModel):
@@ -84,6 +105,15 @@ class TaskRead(BaseModel):
             and self.status not in (TaskStatus.COMPLETED, TaskStatus.CANCELLED)
         )
 
+    @field_serializer("title", "description", "assignee_name", "assignee_name_raw", "deadline_raw", "clarification_reason",
+                      "ai_verification_reason", "ai_verification_quote")
+    def _redact_task_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
+    @field_serializer("ai_verification_details")
+    def _redact_task_details(self, value: dict) -> dict:
+        return redact_structure(value)
+
 
 class DocumentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -114,6 +144,14 @@ class MoMApprovalRead(BaseModel):
     revision_summary: str | None = None
     revision_changes: list[dict] = Field(default_factory=list)
     revision_unresolved_points: list[str] = Field(default_factory=list)
+
+    @field_serializer("review_note", "revision_error", "revision_summary", "revision_unresolved_points")
+    def _redact_approval_text(self, value):
+        return redact_structure(value)
+
+    @field_serializer("revision_changes")
+    def _redact_revision_changes(self, value: list[dict]) -> list[dict]:
+        return redact_structure(value)
 
 
 class MoMRevisionRequest(BaseModel):
@@ -148,3 +186,8 @@ class MoMResponse(BaseModel):
     minutes: dict
     documents: list[DocumentRead]
     approval: MoMApprovalRead
+
+    @field_serializer("minutes")
+    def _redact_minutes(self, value: dict) -> dict:
+        # Historical snapshots may predate this stage, so sanitize at read time too.
+        return redact_structure(value)

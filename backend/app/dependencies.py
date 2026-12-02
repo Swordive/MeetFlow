@@ -48,6 +48,14 @@ async def get_current_user(
     user = await db.get(User, user_id)
     if user is None or user.deleted_at is not None or not user.is_active:
         raise _UNAUTHORIZED
+    # Security-sensitive account changes (including MFA enable/disable) increment this version.
+    # Tokens minted before the change stop working immediately, with no timestamp precision race.
+    try:
+        token_version = int(payload.get("ver", 0))
+    except (TypeError, ValueError):
+        raise _UNAUTHORIZED
+    if token_version != user.auth_token_version:
+        raise _UNAUTHORIZED
     return user
 
 

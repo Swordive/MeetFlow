@@ -43,3 +43,52 @@ def test_login_url_asks_only_to_identify_the_person():
     assert "gmail.send" not in url and "openid" in url and "prompt=select_account" in url
     ms = build_login_url(login_endpoints("microsoft", TENANT), "cid", "http://x/cb", "st", "microsoft")
     assert "Mail.Send" not in ms and "User.Read" in ms and "response_mode=query" in ms
+
+
+
+def test_login_url_uses_pkce_s256_when_challenge_is_supplied():
+    from urllib.parse import parse_qs, urlparse
+
+    url = build_login_url(
+        login_endpoints("google", ""), "cid", "https://app.example.com/callback", "state-value", "google",
+        code_challenge="challenge-value",
+    )
+    params = parse_qs(urlparse(url).query)
+    assert params["code_challenge"] == ["challenge-value"]
+    assert params["code_challenge_method"] == ["S256"]
+
+
+def test_production_requires_secure_and_complete_sso_configuration():
+    from app.config import Settings
+
+    base = dict(
+        _env_file=None, app_env="production", jwt_secret_key="j" * 48,
+        audio_encryption_key="a" * 44, rate_limit_enabled=True,
+        frontend_base_url="https://app.example.com", public_base_url="https://api.example.com",
+        cors_origins="https://app.example.com", mail_backend="log",
+    )
+    bad_algorithm = Settings(**base, jwt_algorithm="none")
+    assert "JWT_ALGORITHM" in " | ".join(bad_algorithm.production_problems())
+
+    google_bad = Settings(
+        **base, google_login_redirect_uri="http://api.example.com/callback",
+        google_client_id="client-id", google_client_secret="client-secret",
+    )
+    issues = " | ".join(google_bad.production_problems())
+    assert "GOOGLE_LOGIN_REDIRECT_URI" in issues
+
+    microsoft_bad = Settings(
+        **base, microsoft_login_redirect_uri="https://api.example.com/callback",
+        microsoft_client_id="client-id", microsoft_client_secret="client-secret",
+        microsoft_tenant_id="common",
+    )
+    issues = " | ".join(microsoft_bad.production_problems())
+    assert "MICROSOFT_TENANT_ID" in issues
+
+
+
+def test_pkce_challenge_matches_rfc7636_s256_example():
+    from app.integrations.oauth_logic import pkce_s256_challenge
+
+    verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    assert pkce_s256_challenge(verifier) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"

@@ -25,7 +25,7 @@ def provider_config(settings: Settings, provider: str) -> tuple[dict, str, str, 
 
 async def _post_token(url: str, data: dict) -> dict:
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             resp = await client.post(url, data=data, headers={"Accept": "application/json"})
     except httpx.HTTPError as exc:
         raise OAuthError(f"transient: {exc.__class__.__name__}") from None
@@ -52,7 +52,7 @@ async def refresh_access_token(settings: Settings, provider: str, refresh_token:
 async def fetch_account_email(settings: Settings, provider: str, access_token: str) -> str:
     cfg, *_ = provider_config(settings, provider)
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             resp = await client.get(cfg["userinfo_url"], headers={"Authorization": f"Bearer {access_token}"})
     except httpx.HTTPError:
         raise OAuthError("Could not read the connected account's e-mail address.") from None
@@ -79,16 +79,18 @@ def login_config(settings: Settings, provider: str) -> tuple[dict, str, str, str
     return login_endpoints(provider, settings.microsoft_tenant_id), cid, secret, redirect
 
 
-async def exchange_login_code(settings: Settings, provider: str, code: str) -> dict:
+async def exchange_login_code(settings: Settings, provider: str, code: str, code_verifier: str) -> dict:
     cfg, cid, secret, redirect = login_config(settings, provider)
     return await _post_token(cfg["token_url"], {
-        "grant_type": "authorization_code", "code": code, "redirect_uri": redirect, "client_id": cid, "client_secret": secret})
+        "grant_type": "authorization_code", "code": code, "redirect_uri": redirect,
+        "client_id": cid, "client_secret": secret, "code_verifier": code_verifier,
+    })
 
 
 async def fetch_login_identity(settings: Settings, provider: str, access_token: str) -> dict:
     cfg, *_ = login_config(settings, provider)
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False) as client:
             resp = await client.get(cfg["userinfo_url"], headers={"Authorization": f"Bearer {access_token}"})
     except httpx.HTTPError:
         raise OAuthError("Could not read your account details from the provider.") from None

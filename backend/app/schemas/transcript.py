@@ -1,6 +1,8 @@
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer
+
+from app.utils.pii_redaction import redact_pii
 
 
 class SegmentRead(BaseModel):
@@ -17,14 +19,42 @@ class SegmentRead(BaseModel):
     speaker_manually_set: bool
     original_text: str
     corrected_text: str | None
+    redacted_text: str | None = None
+    pii_findings: list[dict] = Field(default_factory=list)
+    redaction_version: int = 1
     asr_confidence: float | None
     language: str | None
+
+    @field_serializer("speaker_label")
+    def _redact_speaker_label(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
+    @field_serializer("original_text", "corrected_text")
+    def _redact_source_fields(self, value: str | None) -> str | None:
+        """Keep the response shape compatible while never serialising raw transcript PII."""
+        return redact_pii(value).text if value is not None else None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def text(self) -> str:
-        """The text to display: the correction if there is one, otherwise the untouched original."""
-        return self.corrected_text if self.corrected_text is not None else self.original_text
+        """Effective transcript text, always safe to display or export."""
+        if self.redacted_text is not None:
+            return self.redacted_text
+        source = self.corrected_text if self.corrected_text is not None else self.original_text
+        return redact_pii(source).text
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def pii_detected(self) -> bool:
+        return bool(self.redaction_types)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def redaction_types(self) -> list[str]:
+        if self.pii_findings:
+            return sorted({str(item.get("type")) for item in self.pii_findings if item.get("type")})
+        source = self.corrected_text if self.corrected_text is not None else self.original_text
+        return redact_pii(source).types
 
 
 class SpeakerRead(BaseModel):
@@ -37,6 +67,10 @@ class SpeakerRead(BaseModel):
     method: str | None
     manually_set: bool
     needs_confirmation: bool
+
+    @field_serializer("employee_name")
+    def _redact_employee_name(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class SpeakerMapping(BaseModel):

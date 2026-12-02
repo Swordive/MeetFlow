@@ -1,11 +1,12 @@
 import datetime as dt
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 from app.schemas.outputs import DecisionRead, TaskRead
 from app.schemas.meeting import MeetingRead
 from app.schemas.transcript import SegmentRead
+from app.utils.pii_redaction import redact_pii
 
 
 # ---------- search ----------
@@ -20,6 +21,10 @@ class SearchHit(BaseModel):
     start_time: float | None = None  # transcript hits: seconds into the recording
     speaker_label: str | None = None
     status: str | None = None
+
+    @field_serializer("meeting_title", "title", "snippet", "speaker_label")
+    def _redact_search_text(self, value: str) -> str:
+        return redact_pii(value).text
 
 
 class SearchResponse(BaseModel):
@@ -59,6 +64,10 @@ class AssignmentHistoryItem(BaseModel):
     assigned_at: dt.datetime
     unassigned_at: dt.datetime | None
     reason: str | None
+
+    @field_serializer("task_title", "reason")
+    def _redact_assignment_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 # ---------- dashboard ----------
@@ -107,6 +116,10 @@ class ProcessingFailure(BaseModel):
     failure_reason: str | None
     at: dt.datetime
 
+    @field_serializer("title", "failure_reason")
+    def _redact_failure_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
 
 class Analytics(BaseModel):
     window_days: int
@@ -142,6 +155,10 @@ class AttentionItem(BaseModel):
     task_id: uuid.UUID | None = None
     decision_id: uuid.UUID | None = None
 
+    @field_serializer("title", "detail", "suggested_action")
+    def _redact_attention_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
 
 class AttentionResponse(BaseModel):
     total: int
@@ -163,6 +180,10 @@ class AckTaskSummary(BaseModel):
     deadline_raw: str | None
     meeting_title: str | None
     assignee_name: str | None
+
+    @field_serializer("title", "deadline_raw", "meeting_title", "assignee_name")
+    def _redact_ack_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class AckResponse(BaseModel):

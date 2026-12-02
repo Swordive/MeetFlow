@@ -71,6 +71,7 @@ async def test_forgot_and_reset_password_signs_everyone_out(client, sessions, ma
     await _register(client, sessions, mailer)
     await client.post(f"{API}/auth/verify-email", json={"email": EMAIL, "code": last_code(mailer)})
     tokens = (await client.post(f"{API}/auth/login", json={"email": EMAIL, "password": PASSWORD})).json()
+    old_access_headers = {"Authorization": f"Bearer {tokens['access_token']}"}
 
     # asking about an unknown address looks identical and sends nothing
     sent_before = len(mailer.sent)
@@ -82,6 +83,7 @@ async def test_forgot_and_reset_password_signs_everyone_out(client, sessions, ma
     reset = await client.post(f"{API}/auth/reset-password", json={"email": EMAIL, "code": last_code(mailer), "new_password": new_password})
     assert reset.status_code == 200, reset.text
     assert (await client.post(f"{API}/auth/login", json={"email": EMAIL, "password": PASSWORD})).status_code == 401
+    assert (await client.get(f"{API}/auth/me", headers=old_access_headers)).status_code == 401
     assert (await client.post(f"{API}/auth/login", json={"email": EMAIL, "password": new_password})).status_code == 200
     assert (await client.post(f"{API}/auth/refresh", json={"refresh_token": tokens["refresh_token"]})).status_code == 401
 
@@ -105,3 +107,27 @@ async def test_login_is_rate_limited_per_client(client, sessions, monkeypatch):
     codes = [(await client.post(f"{API}/auth/login", json={"email": "x@test.example.com", "password": "Wrong-Pass-1"})).status_code
              for _ in range(5)]
     assert codes[:3] == [401, 401, 401] and codes[3:] == [429, 429]
+
+
+async def test_pending_email_approval_is_invalidated_by_security_change(client, sessions, monkeypatch):
+    from app.config import get_settings
+    from app.services import login_approval_service
+    from app.models import User
+    from sqlalchemy import select
+
+    await make_employee(sessions, "N003", "Approval User", "approval@test.example.com")
+    from app.tests.integration.helpers import make_user
+    await make_user(sessions, "approval@test.example.com")
+    settings = get_settings()
+    async with sessions() as db:
+        user = (await db.execute(select(User).where(User.email == "approval@test.example.com"))).scalar_one()
+        login_id, approve_token = await login_approval_service.start(
+            settings, user.id, "127.0.0.1", "test-agent", user.auth_token_version
+        )
+        user.auth_token_version += 1
+        await db.commit()
+
+    assert await login_approval_service.approve(settings, approve_token) is True
+    assert await login_approval_service.approve(settings, approve_token) is False
+    claim = await client.post(f"{API}/auth/login/claim", json={"login_id": login_id})
+    assert claim.status_code == 401

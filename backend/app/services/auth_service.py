@@ -10,7 +10,7 @@ from app.config import Settings
 from app.integrations.mailer import get_mailer
 from app.models import Employee, RefreshToken, User
 from app.models.enums import EmployeeStatus, Role
-from app.services import login_approval_service, otp_service
+from app.services import login_approval_service, otp_service, totp_service
 from app.services.login_approval_logic import approval_email
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
@@ -53,7 +53,7 @@ def _check_password(password: str) -> None:
 async def _issue_tokens(
     db: AsyncSession, settings: Settings, user: User, family_id: uuid.UUID, ip: str | None, ua: str | None
 ) -> dict:
-    access, expires_in = create_access_token(user.id, user.role.value, settings)
+    access, expires_in = create_access_token(user.id, user.role.value, settings, user.auth_token_version)
     refresh = new_opaque_token()
     db.add(
         RefreshToken(
@@ -151,18 +151,43 @@ async def login(
         raise ServiceError(403, "Email address not verified. Enter the code from your inbox (POST /auth/verify-email) or request a new one (POST /auth/resend-verification).")
     if needs_rehash(user.hashed_password):
         user.hashed_password = hash_password(password)
+    if user.totp_enabled:
+        pending = await totp_service.create_login_challenge(settings, user, "password")
+        await audit(db, "auth.login_mfa_required", actor_id=user.id, entity_type="user", entity_id=user.id, ip=ip)
+        await db.commit()
+        return pending
+    return await _finish_password_login(db, settings, user, ip, ua)
+
+
+async def _finish_password_login(db: AsyncSession, settings: Settings, user: User, ip: str | None, ua: str | None) -> dict:
+    """Complete password authentication after any required TOTP check."""
     if settings.login_email_approval:
         return await _request_login_approval(db, settings, user, ip, ua)
     user.last_login_at = _now()
     tokens = await _issue_tokens(db, settings, user, uuid.uuid4(), ip, ua)
-    await audit(db, "auth.login", actor_id=user.id, entity_type="user", entity_id=user.id, ip=ip)
+    await audit(db, "auth.login", actor_id=user.id, entity_type="user", entity_id=user.id, ip=ip,
+                details={"method": "password", "two_factor": bool(user.totp_enabled)})
+    await db.commit()
+    return tokens
+
+
+async def verify_totp_login(db: AsyncSession, settings: Settings, challenge_id: str, code: str, ip: str | None, ua: str | None) -> dict:
+    user, method = await totp_service.verify_login_challenge(settings, db, challenge_id, code)
+    await audit(db, "auth.login_mfa_succeeded", actor_id=user.id, entity_type="user", entity_id=user.id, ip=ip,
+                details={"method": method})
+    if method == "password":
+        return await _finish_password_login(db, settings, user, ip, ua)
+    user.last_login_at = _now()
+    tokens = await _issue_tokens(db, settings, user, uuid.uuid4(), ip, ua)
+    await audit(db, "auth.login", actor_id=user.id, entity_type="user", entity_id=user.id, ip=ip,
+                details={"method": "oauth", "two_factor": True})
     await db.commit()
     return tokens
 
 
 async def _request_login_approval(db: AsyncSession, settings: Settings, user: User, ip: str | None, ua: str | None) -> dict:
     """The password was right; e-mail a link and hand back a login_id to claim the tokens with once it is approved."""
-    login_id, approve_token = await login_approval_service.start(settings, user.id, ip, ua)
+    login_id, approve_token = await login_approval_service.start(settings, user.id, ip, ua, user.auth_token_version)
     link = f"{settings.public_base_url.rstrip('/')}{settings.api_v1_prefix}/auth/login/approve?token={approve_token}"
     subject, body = approval_email(settings.app_name, link, settings.login_approval_ttl_minutes, ip, (ua or "")[:120] or None)
     try:
@@ -182,10 +207,11 @@ async def approve_login(settings: Settings, approve_token: str) -> bool:
 
 
 async def claim_login(db: AsyncSession, settings: Settings, login_id: str, ip: str | None, ua: str | None) -> dict:
-    user_id = await login_approval_service.claim(settings, login_id)
+    user_id, pending_token_version = await login_approval_service.claim(settings, login_id)
     user = await db.get(User, user_id)
-    if user is None or user.deleted_at is not None or not user.is_active:
-        raise ServiceError(401, INVALID_LOGIN)
+    if (user is None or user.deleted_at is not None or not user.is_active
+            or user.auth_token_version != pending_token_version):
+        raise ServiceError(401, "This login request is no longer valid. Sign in again.")
     tokens = await tokens_for_user(db, settings, user, ip, ua, "password+email")
     await db.commit()
     return tokens
@@ -265,7 +291,8 @@ async def forgot_password(db: AsyncSession, settings: Settings, email: str, ip: 
 
 async def _apply_new_password(db: AsyncSession, user: User, new_password: str, ip: str | None) -> None:
     user.hashed_password = hash_password(new_password)
-    await _revoke_all_for_user(db, user.id)  # sign out everywhere
+    user.auth_token_version += 1  # invalidate already-issued access JWTs immediately
+    await _revoke_all_for_user(db, user.id)  # and revoke every refresh session
     await audit(db, "auth.password_reset", actor_id=user.id, entity_type="user", entity_id=user.id, ip=ip)
     await db.commit()
 

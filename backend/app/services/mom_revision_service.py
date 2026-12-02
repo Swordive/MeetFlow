@@ -29,6 +29,7 @@ from app.integrations.llm_client import LLMError, get_llm_client
 from app.services.mom_context import MoMAction, MoMContext
 from app.services.notification_service import notify
 from app.utils.storage import get_storage
+from app.utils.pii_redaction import effective_transcript_text, redact_structure
 
 log = logging.getLogger(__name__)
 
@@ -164,7 +165,7 @@ def _make_revised_snapshot(
     client = get_llm_client(settings)
     raw = client.complete(_build_revision_prompt(snapshot, rejection_note, instructions, selected, full_transcript))
     try:
-        parsed = _RevisionOutput.model_validate(json.loads(raw))
+        parsed = _RevisionOutput.model_validate(redact_structure(json.loads(raw)))
     except (json.JSONDecodeError, ValidationError, TypeError) as exc:
         raise LLMError(f"The AI returned an invalid revision response ({exc.__class__.__name__}).") from None
 
@@ -333,9 +334,9 @@ async def generate_revision(
             meeting = await db.get(Meeting, meeting_id)
             if meeting is None:
                 raise LLMError("The meeting no longer exists.")
-            snapshot = copy.deepcopy(source.minutes_snapshot or {})
-            rejection_note = source.review_note or "The reviewer rejected the minutes without a note."
-            instructions = source.revision_instructions
+            snapshot = redact_structure(copy.deepcopy(source.minutes_snapshot or {}))
+            rejection_note = redact_structure(source.review_note or "The reviewer rejected the minutes without a note.")
+            instructions = redact_structure(source.revision_instructions)
             requested_by_user_id = source.revision_requested_by_user_id
             requested_at = source.revision_requested_at
             source.revision_status = "GENERATING"
@@ -352,8 +353,8 @@ async def generate_revision(
             segments = [
                 {
                     "segment_index": int(seg.segment_index),
-                    "speaker": full_name or seg.speaker_label or "Unknown speaker",
-                    "text": (seg.corrected_text if seg.corrected_text is not None else seg.original_text) or "",
+                    "speaker": redact_pii(full_name or seg.speaker_label or "Unknown speaker").text,
+                    "text": effective_transcript_text(seg) or "",
                 }
                 for seg, full_name in segment_rows
             ]

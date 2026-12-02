@@ -1,5 +1,7 @@
 """OAuth 2.0 helpers that need no network or third-party packages."""
+import base64
 import datetime as dt
+import hashlib
 import html
 from urllib.parse import urlencode
 
@@ -55,9 +57,20 @@ def login_endpoints(provider: str, tenant: str) -> dict:
     return {**microsoft_endpoints(tenant), "scopes": ["openid", "email", "profile", "User.Read"]}
 
 
-def build_login_url(cfg: dict, client_id: str, redirect_uri: str, state: str, provider: str) -> str:
+def pkce_s256_challenge(verifier: str) -> str:
+    """Return the RFC 7636 S256 challenge for a high-entropy code verifier."""
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+
+def build_login_url(
+    cfg: dict, client_id: str, redirect_uri: str, state: str, provider: str,
+    *, code_challenge: str | None = None,
+) -> str:
     params = {"client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code",
               "scope": " ".join(cfg["scopes"]), "state": state, "prompt": "select_account"}
+    if code_challenge:
+        params.update({"code_challenge": code_challenge, "code_challenge_method": "S256"})
     if provider == "microsoft":
         params["response_mode"] = "query"
     return f"{cfg['auth_url']}?{urlencode(params)}"

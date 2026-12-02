@@ -54,13 +54,14 @@ def _jwt_secret(settings: Settings) -> str:
     return settings.jwt_secret_key
 
 
-def create_access_token(user_id: uuid.UUID, role: str, settings: Settings) -> tuple[str, int]:
+def create_access_token(user_id: uuid.UUID, role: str, settings: Settings, token_version: int = 0) -> tuple[str, int]:
     now = dt.datetime.now(dt.UTC)
     expires_in = settings.jwt_access_token_expire_minutes * 60
     payload = {
         "sub": str(user_id),
         "role": role,
         "type": "access",
+        "ver": int(token_version),
         "jti": uuid.uuid4().hex,
         "iat": now,
         "exp": now + dt.timedelta(seconds=expires_in),

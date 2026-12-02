@@ -1,9 +1,10 @@
 import datetime as dt
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from app.models.enums import MeetingSource, ProcessingStatus
+from app.utils.pii_redaction import redact_pii
 
 
 class MeetingCreate(BaseModel):
@@ -42,6 +43,10 @@ class MeetingRead(BaseModel):
     failure_reason: str | None
     created_at: dt.datetime
 
+    @field_serializer("title", "description", "do_not_process_reason", "failure_reason")
+    def _redact_meeting_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
 
 class ParticipantRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -50,6 +55,10 @@ class ParticipantRead(BaseModel):
     employee_id: uuid.UUID | None
     display_name: str | None
     attended: bool | None
+
+    @field_serializer("display_name")
+    def _redact_display_name(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class MeetingDetail(MeetingRead):
@@ -87,6 +96,10 @@ class MeetingStatusRead(BaseModel):
     needs_clarification_count: int = 0
     processing_started_at: dt.datetime | None
     processing_completed_at: dt.datetime | None
+
+    @field_serializer("failure_reason")
+    def _redact_status_failure(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class ProcessRequest(BaseModel):

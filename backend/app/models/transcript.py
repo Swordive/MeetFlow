@@ -1,6 +1,7 @@
 import uuid
 
-from sqlalchemy import Boolean, CheckConstraint, Float, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, Float, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin, fk
@@ -26,6 +27,12 @@ class TranscriptSegment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     end_time: Mapped[float] = mapped_column(Float)
     original_text: Mapped[str] = mapped_column(Text)
     corrected_text: Mapped[str | None] = mapped_column(Text)
+    # Raw source remains available only inside the database; API serializers expose redacted values.
+    redacted_text: Mapped[str | None] = mapped_column(Text)
+    pii_findings: Mapped[list[dict]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb"), nullable=False
+    )
+    redaction_version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"), nullable=False)
     asr_confidence: Mapped[float | None] = mapped_column(Float)
     language: Mapped[str | None] = mapped_column(String(10))
 

@@ -27,6 +27,7 @@ from app.models import Meeting
 from app.services import room_logic as rl
 from app.services.caption_logic import CaptionBuffer
 from app.utils.logging import configure_logging
+from app.utils.pii_redaction import redact_pii
 
 log = logging.getLogger("captions")
 AGENT_IDENTITY = "captions-agent"
@@ -55,7 +56,7 @@ async def caption_track(rtc, room, track, participant, transcriber, language: st
         if not chunk:
             continue
         counter += 1
-        text = (await asyncio.to_thread(transcribe_chunk, transcriber, chunk, language, counter)).strip()
+        text = redact_pii((await asyncio.to_thread(transcribe_chunk, transcriber, chunk, language, counter)).strip()).text
         if text:
             payload = rl.caption_payload(participant.identity, participant.name or participant.identity, text, dt.datetime.now(dt.UTC).isoformat())
             await room.local_participant.publish_data(payload, reliable=True, topic="captions")

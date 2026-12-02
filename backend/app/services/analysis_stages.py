@@ -39,6 +39,7 @@ from app.services.task_validation_logic import (
     HIGH, LOW, MEDIUM, ActionInput, Thresholds, already_covered, classify, resolve_duplicates_and_conflicts,
 )
 from app.utils.storage import get_storage
+from app.utils.pii_redaction import effective_transcript_text, redact_pii, redact_structure
 
 log = logging.getLogger(__name__)
 
@@ -70,18 +71,25 @@ async def stage_analyze(ctx: PipelineContext) -> None:
             raise AnalysisFailed("There is no transcript to analyse.")
         speaker_ids = {s.employee_id for s in segments if s.employee_id}
         names = dict((await db.execute(select(Employee.id, Employee.full_name).where(Employee.id.in_(speaker_ids)))).all()) if speaker_ids else {}
-        views = [SegmentView(s.segment_index, s.start_time, s.end_time,
-                             names.get(s.employee_id) or s.speaker_label or "Unknown speaker",
-                             s.corrected_text if s.corrected_text is not None else s.original_text) for s in segments]
+        views = [SegmentView(
+            s.segment_index, s.start_time, s.end_time,
+            redact_pii(names.get(s.employee_id) or s.speaker_label or "Unknown speaker").text,
+            effective_transcript_text(s),
+        ) for s in segments]
         org = await get_org_config(db, ctx.settings)
         tz = _tz(meeting, org)
         start = (meeting.scheduled_start or meeting.created_at).astimezone(ZoneInfo(tz))
-        participants = [n for n, g in (await db.execute(
-            select(Employee.full_name, MeetingParticipant.display_name).select_from(MeetingParticipant)
-            .outerjoin(Employee, Employee.id == MeetingParticipant.employee_id)
-            .where(MeetingParticipant.meeting_id == meeting.id))).all() for n in [n or g] if n]
-        meta = MeetingMeta(meeting.title, f"{start:%A} {start.day} {start:%B %Y}, timezone {tz}",
-                           participants, org.company_vocabulary)
+        participants = [
+            redact_pii(name or guest).text
+            for name, guest in (await db.execute(
+                select(Employee.full_name, MeetingParticipant.display_name).select_from(MeetingParticipant)
+                .outerjoin(Employee, Employee.id == MeetingParticipant.employee_id)
+                .where(MeetingParticipant.meeting_id == meeting.id)
+            )).all()
+            if name or guest
+        ]
+        meta = MeetingMeta(redact_pii(meeting.title).text, f"{start:%A} {start.day} {start:%B %Y}, timezone {tz}",
+                           participants, [redact_pii(term).text for term in org.company_vocabulary])
         seg_ids = {s.segment_index: (s.id, s.start_time, s.end_time) for s in segments}
 
     # Both model calls happen with no database transaction open. The second pass is independent:
@@ -101,10 +109,10 @@ async def stage_analyze(ctx: PipelineContext) -> None:
         await db.execute(delete(MeetingDecision).where(MeetingDecision.meeting_id == ctx.meeting_id))  # evidence cascades
         pos = 0
         for item in a.agenda_items:
-            db.add(MeetingTopic(meeting_id=ctx.meeting_id, position=pos, topic=item[:300], is_agenda_item=True))
+            db.add(MeetingTopic(meeting_id=ctx.meeting_id, position=pos, topic=redact_pii(item[:300]).text, is_agenda_item=True))
             pos += 1
         for t in a.topics:
-            db.add(MeetingTopic(meeting_id=ctx.meeting_id, position=pos, topic=t.topic, summary=t.summary))
+            db.add(MeetingTopic(meeting_id=ctx.meeting_id, position=pos, topic=redact_pii(t.topic).text, summary=redact_pii(t.summary).text if t.summary else t.summary))
             pos += 1
 
         async def add_decision(
@@ -113,12 +121,12 @@ async def stage_analyze(ctx: PipelineContext) -> None:
         ) -> None:
             checked = verification.get(item_type, item_index)
             status = checked.status if checked else NEEDS_REVIEW
-            reason = checked.reason if checked else "No second-pass verification result was recorded."
-            quote = " ".join(checked.quotes)[:2000] if checked else None
+            reason = redact_pii(checked.reason).text if checked else "No second-pass verification result was recorded."
+            quote = redact_pii(" ".join(checked.quotes)[:2000]).text if checked else None
             dec = MeetingDecision(
-                meeting_id=ctx.meeting_id, kind=kind, text=text, confidence=conf, position=position,
+                meeting_id=ctx.meeting_id, kind=kind, text=redact_pii(text).text, confidence=conf, position=position,
                 verification_status=status, verification_reason=reason, verification_quote=quote,
-                verification_details=checked.as_dict() if checked else {"status": NEEDS_REVIEW, "fields": {}},
+                verification_details=redact_structure(checked.as_dict()) if checked else {"status": NEEDS_REVIEW, "fields": {}},
             )
             db.add(dec)
             await db.flush()
@@ -133,12 +141,12 @@ async def stage_analyze(ctx: PipelineContext) -> None:
             await add_decision(DecisionKind.UNRESOLVED, u.question, None, u.evidence_segments,
                                len(a.decisions) + j, "OPEN_QUESTION", j)
 
-        meeting.summary = a.meeting_summary
-        meeting.next_meeting_info = a.next_meeting_info
+        meeting.summary = redact_pii(a.meeting_summary).text if a.meeting_summary else a.meeting_summary
+        meeting.next_meeting_info = redact_pii(a.next_meeting_info).text if a.next_meeting_info else a.next_meeting_info
         meeting.analysis_json = {
-            "analysis": a.model_dump(),
-            "verification": verification.as_dict(),
-            "warnings": result.warnings,
+            "analysis": redact_structure(a.model_dump()),
+            "verification": redact_structure(verification.as_dict()),
+            "warnings": redact_structure(result.warnings),
             "attempts": result.attempts,
             "chunks_processed": result.chunks_processed,
         }
@@ -291,11 +299,11 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
                 if item.assignment_kind != "HYPOTHETICAL" and not already_covered([s.id for s in ev], covered_segments):
                     dec = MeetingDecision(
                         meeting_id=meeting.id, kind=DecisionKind.UNRESOLVED, position=pos,
-                        text=f"{UNOWNED_PREFIX}{item.title}", confidence=item.confidence,
+                        text=redact_pii(f"{UNOWNED_PREFIX}{item.title}").text, confidence=item.confidence,
                         verification_status=checked.get("status", NEEDS_REVIEW),
-                        verification_reason=checked.get("reason") or "This item was not promoted to a task by deterministic validation.",
-                        verification_quote=" ".join(checked.get("quotes", []))[:2000] or None,
-                        verification_details=checked,
+                        verification_reason=redact_pii(checked.get("reason") or "This item was not promoted to a task by deterministic validation.").text,
+                        verification_quote=redact_pii(" ".join(checked.get("quotes", []))[:2000]).text or None,
+                        verification_details=redact_structure(checked),
                     )
                     pos += 1
                     db.add(dec)
@@ -410,9 +418,9 @@ async def stage_extract_tasks(ctx: PipelineContext) -> None:
             for n, s in enumerate(ev):
                 role = EvidenceRole.ASSIGNMENT if n == 0 else (
                     EvidenceRole.ACCEPTANCE if matched_id and str(s.employee_id) == matched_id else EvidenceRole.CONTEXT)
-                who = names_by_id.get(str(s.employee_id)) or s.speaker_label or "Speaker"
+                who = redact_pii(names_by_id.get(str(s.employee_id)) or s.speaker_label or "Speaker").text
                 db.add(TaskEvidence(task_id=task.id, segment_id=s.id, role=role, start_time=s.start_time, end_time=s.end_time,
-                                    excerpt=f"{who}: {(s.corrected_text if s.corrected_text is not None else s.original_text)[:500]}"))
+                                    excerpt=f"{who}: {effective_transcript_text(s)[:500]}"))
             db.add(TaskUpdate(task_id=task.id, update_type=TaskUpdateType.STATUS_CHANGE, to_status=status,
                               note=f"Created from meeting analysis (confidence band {v.band}, score {v.score})."))
             counts["created"] += 1

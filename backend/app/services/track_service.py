@@ -120,7 +120,8 @@ async def upload_tracks(db: AsyncSession, settings: Settings, user: User, meetin
                 raise ServiceError(409, f"{upload.filename}: this audio is already attached to the meeting.")
             seen_hashes.add(saved.sha256)
             try:
-                info = await asyncio.to_thread(audio_service.probe, storage.local_path(key))
+                async with storage.amaterialize(key) as audio_path:
+                    info = await asyncio.to_thread(audio_service.probe, audio_path)
             except audio_service.AudioError as exc:
                 raise ServiceError(422, f"{upload.filename}: {exc}") from None
             if info.duration is not None and info.duration > settings.max_audio_hours * 3600:

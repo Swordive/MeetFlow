@@ -20,13 +20,13 @@ def _tok(token_hash: str) -> str:
     return f"loginapprove:{token_hash}"
 
 
-async def start(settings: Settings, user_id: uuid.UUID, ip: str | None, ua: str | None) -> tuple[str, str]:
+async def start(settings: Settings, user_id: uuid.UUID, ip: str | None, ua: str | None, token_version: int = 0) -> tuple[str, str]:
     login_id, approve_token = new_opaque_token(), new_opaque_token()
     ttl = settings.login_approval_ttl_minutes * 60
     client = aioredis.from_url(settings.redis_url)
     try:
         async with client.pipeline(transaction=True) as pipe:
-            pipe.hset(_req(login_id), mapping={"user_id": str(user_id), "approved": 0})
+            pipe.hset(_req(login_id), mapping={"user_id": str(user_id), "approved": 0, "token_version": int(token_version)})
             pipe.expire(_req(login_id), ttl)
             pipe.set(_tok(hash_token(approve_token)), login_id, ex=ttl)
             await pipe.execute()
@@ -39,20 +39,26 @@ async def approve(settings: Settings, approve_token: str) -> bool:
     client = aioredis.from_url(settings.redis_url)
     try:
         token_key = _tok(hash_token(approve_token))
-        raw = await client.get(token_key)
-        if raw is None:
-            return False
-        login_id = raw.decode()
-        if not await client.exists(_req(login_id)):
-            return False
-        await client.hset(_req(login_id), "approved", 1)
-        await client.delete(token_key)  # the link works once
-        return True
+        # Consume the link and mark its request atomically. The script receives the request-key
+        # prefix as an argument because the request key depends on the login_id stored in KEYS[1].
+        script = """
+        local login_id = redis.call('GET', KEYS[1])
+        if not login_id then return 0 end
+        local request_key = ARGV[1] .. login_id
+        if redis.call('EXISTS', request_key) == 0 then
+            redis.call('DEL', KEYS[1])
+            return 0
+        end
+        redis.call('DEL', KEYS[1])
+        redis.call('HSET', request_key, 'approved', 1)
+        return 1
+        """
+        return bool(await client.eval(script, 1, token_key, "loginreq:"))
     finally:
         await client.aclose()
 
 
-async def claim(settings: Settings, login_id: str) -> uuid.UUID:
+async def claim(settings: Settings, login_id: str) -> tuple[uuid.UUID, int]:
     client = aioredis.from_url(settings.redis_url)
     try:
         data = await client.hgetall(_req(login_id))
@@ -62,6 +68,12 @@ async def claim(settings: Settings, login_id: str) -> uuid.UUID:
             raise ServiceError(409, "Not approved yet. Open the link in the email, press Approve, then try again.")
         if await client.delete(_req(login_id)) != 1:  # two claims at once: only one wins
             raise ServiceError(410, "This login request has expired or was already used. Log in again.")
-        return uuid.UUID(data[b"user_id"].decode())
+        # Requests created before token-version binding existed are treated as version 0.
+        # Any account security change since then invalidates the pending login at claim time.
+        try:
+            token_version = int(data.get(b"token_version", b"0"))
+            return uuid.UUID(data[b"user_id"].decode()), token_version
+        except (ValueError, KeyError):
+            raise ServiceError(410, "This login request is invalid. Log in again.") from None
     finally:
         await client.aclose()

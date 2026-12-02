@@ -9,6 +9,8 @@ import asyncio
 import datetime as dt
 import hashlib
 import logging
+import shutil
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -36,7 +38,7 @@ from app.services.pipeline_service import IN_PROGRESS
 from app.services.room_mix import MixError, mix_recordings
 from app.utils.events import publish_meeting_event
 from app.utils.room_invite import InviteError, create_guest_session, create_invite, read_invite
-from app.utils.storage import get_storage
+from app.utils.storage import StorageError, get_storage
 
 log = logging.getLogger(__name__)
 DEV_SECRET = "change-me-livekit-secret-change-me-0000"
@@ -527,12 +529,14 @@ async def finalize_room(sessions: async_sessionmaker[AsyncSession], settings: Se
             if usable:
                 offsets = rl.track_offsets([rec.started_at for rec, _ in usable])
                 key = storage.new_key(f"audio/{meeting.id}", "wav")
-                dest = storage.path_for(key)
+                work_dir = Path(tempfile.mkdtemp(prefix=f"meetflow-room-{meeting.id}-"))
+                dest = work_dir / "mixed-recording.wav"
                 try:
                     await asyncio.to_thread(mix_recordings, [(path, off) for (_, path), off in zip(usable, offsets)], dest)
                     sha, size = await asyncio.to_thread(_sha256_file, dest)
                     info = await asyncio.to_thread(audio_service.probe, dest)
-                except (MixError, audio_service.AudioError) as exc:
+                    await asyncio.to_thread(storage.store_file, key, dest)
+                except (MixError, audio_service.AudioError, StorageError, OSError, ValueError) as exc:
                     storage.delete(key)
                     for rec, _ in usable:
                         rec.status, rec.error = "FAILED", str(exc)[:500]
@@ -548,6 +552,8 @@ async def finalize_room(sessions: async_sessionmaker[AsyncSession], settings: Se
                             except OSError:
                                 log.warning("could not delete %s from the recordings volume", leftover)
                     created_audio, has_audio = True, True
+                finally:
+                    shutil.rmtree(work_dir, ignore_errors=True)
         await db.commit()
 
         if not has_audio and meeting.room_recording and not [r for r in recs if r.status in ("STARTING", "RECORDING")]:

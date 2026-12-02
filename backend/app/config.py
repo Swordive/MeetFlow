@@ -1,4 +1,5 @@
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -39,6 +40,8 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8001"  # where the e-mailed approval link points (this API, until a front end exists)
     registration_requires_directory_match: bool = True  # only people in the employee directory may register
     auth_rate_limit_per_minute: int = 10
+    totp_login_challenge_ttl_seconds: int = 300
+    totp_login_challenge_max_attempts: int = 5
     # Rate limiting on every endpoint (Stage 9). Per signed-in user (or per IP when anonymous), per minute, kept in Redis.
     rate_limit_enabled: bool = True
     rate_limit_default_per_minute: int = 300
@@ -139,6 +142,7 @@ class Settings(BaseSettings):
     storage_type: str = "local"
     storage_path: str = "./storage"
     max_upload_mb: int = 500
+    audio_encryption_key: str = ""  # dedicated persistent key for stored meeting audio and voice samples
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -165,12 +169,29 @@ class Settings(BaseSettings):
         problems: list[str] = []
         if len(self.jwt_secret_key) < 32:
             problems.append("JWT_SECRET_KEY must be a random string of at least 32 characters")
+        if self.jwt_algorithm not in {"HS256", "HS384", "HS512"}:
+            problems.append("JWT_ALGORITHM must be HS256, HS384 or HS512")
         if self.debug:
             problems.append("DEBUG must be false")
         if self.mail_backend.lower() != "log" and not self.token_encryption_key:
             problems.append("TOKEN_ENCRYPTION_KEY is required when MAIL_BACKEND sends real mail")
         if (self.google_calendar_redirect_uri or self.microsoft_calendar_redirect_uri) and not self.token_encryption_key:
             problems.append("TOKEN_ENCRYPTION_KEY is required when calendar OAuth connections are configured")
+        if len(self.audio_encryption_key) < 32:
+            problems.append("AUDIO_ENCRYPTION_KEY must be a strong persistent value of at least 32 characters")
+        # SSO is optional, but when enabled its callback and provider credentials must be production-safe.
+        if self.google_login_redirect_uri:
+            if not (self.google_client_id and self.google_client_secret):
+                problems.append("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required when Google sign-in is enabled")
+            if urlsplit(self.google_login_redirect_uri).scheme != "https" or not urlsplit(self.google_login_redirect_uri).netloc:
+                problems.append("GOOGLE_LOGIN_REDIRECT_URI must be an absolute HTTPS URL in production")
+        if self.microsoft_login_redirect_uri:
+            if not (self.microsoft_client_id and self.microsoft_client_secret):
+                problems.append("MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET are required when Microsoft sign-in is enabled")
+            if urlsplit(self.microsoft_login_redirect_uri).scheme != "https" or not urlsplit(self.microsoft_login_redirect_uri).netloc:
+                problems.append("MICROSOFT_LOGIN_REDIRECT_URI must be an absolute HTTPS URL in production")
+            if self.microsoft_tenant_id.strip().lower() in {"", "common", "organizations", "consumers"}:
+                problems.append("MICROSOFT_TENANT_ID must identify your own tenant when Microsoft sign-in is enabled")
         if self.rooms_enabled and (self.livekit_api_secret == "change-me-livekit-secret-change-me-0000" or len(self.livekit_api_secret) < 32):
             problems.append("LIVEKIT_API_SECRET must be your own secret of at least 32 characters when ROOMS_ENABLED=true")
         if not self.rate_limit_enabled:

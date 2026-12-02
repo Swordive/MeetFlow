@@ -60,7 +60,7 @@ def test_window_is_one_minute():
     assert window_ids(179.5)[0] == 2 and window_ids(180.0)[0] == 3
 
 
-GOOD = dict(jwt_secret_key="x" * 40, rate_limit_enabled=True, frontend_base_url="https://app.example.com", public_base_url="https://api.example.com",
+GOOD = dict(jwt_secret_key="x" * 40, audio_encryption_key="a" * 44, rate_limit_enabled=True, frontend_base_url="https://app.example.com", public_base_url="https://api.example.com",
             cors_origins="https://app.example.com")
 
 
@@ -69,8 +69,8 @@ def test_production_check_accepts_a_proper_configuration():
 
 
 def test_production_check_names_every_problem():
-    bad = Settings(_env_file=None, jwt_secret_key="short", debug=True, mail_backend="gmail", rate_limit_enabled=False,
+    bad = Settings(_env_file=None, jwt_secret_key="short", audio_encryption_key="", debug=True, mail_backend="gmail", rate_limit_enabled=False,
                    rooms_enabled=True)
     text = " | ".join(bad.production_problems())
-    for needle in ("JWT_SECRET_KEY", "DEBUG", "TOKEN_ENCRYPTION_KEY", "LIVEKIT_API_SECRET", "RATE_LIMIT_ENABLED", "localhost"):
+    for needle in ("JWT_SECRET_KEY", "DEBUG", "TOKEN_ENCRYPTION_KEY", "AUDIO_ENCRYPTION_KEY", "LIVEKIT_API_SECRET", "RATE_LIMIT_ENABLED", "localhost"):
         assert needle in text, needle
