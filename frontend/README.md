@@ -38,3 +38,18 @@ The production build is written to `dist/`. Set `VITE_API_URL` to the deployed A
 | Organisation settings (admin only) | `GET /admin/settings` |
 
 The latest backend folder from `Homingo-main` is retained as the source of truth. Frontend integration is implemented against its actual API prefix, schemas and route contracts. Features not yet represented by a screen remain available through the FastAPI API documentation at `/docs` in development.
+
+## Added screens (backend Stages 7 and 8)
+
+Run `npm install` again: `livekit-client` was added for the meeting room.
+
+| Screen | Route | Backend |
+|---|---|---|
+| Meeting room: lobby, join, host controls, waiting room, chat, captions | `/meetings/:id/room` | `/meetings/{id}/room/*` |
+| Guest join (public) | `/join?invite=…` | `/public/rooms/*` |
+| Acknowledge task from e-mail (public) | `/acknowledge?token=…` | `/public/acknowledge` |
+| Search and ask | `/search` | `/search`, `/search/ask` |
+| Needs attention | `/attention` | `/attention` |
+| Analytics (managers and admins) | `/analytics` | `/dashboard/analytics` |
+
+Still without a screen: transcript editing and speaker naming, minutes download, employees/departments/projects/users admin, audit log, register/verify-email/reset-password pages, task detail page, breakout rooms.
