@@ -4,7 +4,7 @@ Turns a recorded meeting into documentation and tracked work, *from conversation
 
 The LLM extracts information; the backend decides. Raw model output never directly creates a task or sends an email.
 
-Status as of 2 December 2026: Stages 1 to 8 are complete and Stage 9 is next. Email is done: sending through Gmail, emailed verification and reset codes, and email approval of logins have been tested against a real Gmail account (see "Sending real email", "Register, verify and reset with email codes" and "Login approval by email link"). The code lives in the `backend` folder, so every command below is run from there and every path (`app/`, `scripts/`, `docs/`) is relative to it.
+Status as of 2 December 2026: Stages 1 to 9 are complete for the hackathon scope (localhost demo). Stage 9 delivered database-backed integration tests (`docs/TESTING.md`), a production Docker config and rate limiting on every endpoint (`docs/DEPLOYMENT.md`), and a one-command demo with a measured-accuracy report (see "Hackathon demo"). Retention, scheduled backups and alerts were deferred (see "What is left"). Stage 10 is next. Email is done: sending through Gmail, emailed verification and reset codes, and email approval of logins have been tested against a real Gmail account (see "Sending real email", "Register, verify and reset with email codes" and "Login approval by email link"). The code lives in the `backend` folder, so every command below is run from there and every path (`app/`, `scripts/`, `docs/`) is relative to it.
 
 
 ## Overview
@@ -40,6 +40,27 @@ Fill in `JWT_SECRET_KEY` (at least 32 random characters) in `.env` first. The AP
 - Never edit a migration that has already run anywhere. Alembic records it as applied and will not run it again, so the database silently keeps the old schema (this caused a 500 on meeting creation once; `st8roomsfix` repairs it). Put every schema change in a new migration.
 
 The worker must read three queues (`-Q default,pipeline,email`, already set in `docker-compose.yml`). Without `pipeline`, processing stays at QUEUED; without `email`, assignment emails are never sent.
+
+## Hackathon demo (one command, on localhost)
+
+From the `backend` folder in cmd:
+
+```cmd
+demo.cmd
+```
+
+It starts the stack, loads the demo organisation (`scripts/seed_demo.py`), runs the scripted meeting through the real API, worker and database (`scripts/demo_run.py`), checks the result against eight expectations taken from the script, and writes `demo-report.md` (`scripts/demo_report.py`): the live result plus the stored accuracy and verification benchmarks, each with its model and date.
+
+- For a real result put the Gemini key in `.env` first. With `LLM_PROVIDER=mock` the run works but the report says the output is canned.
+- Login for the API docs (http://localhost:8001/docs): `anita.rao@demo.example.com` / the password at the top of `demo.cmd` (`DEMO_PASSWORD`). Demo logins that already exist keep their old password unless the seed runs with `--reset-passwords` (`@demo.example.com` accounts only); put your own password in `demo.cmd`.
+- `seed_demo.py --fresh` replaces the demo meeting with a new one dated now, so tasks completed in earlier runs and past deadlines do not carry over. `demo.cmd` uses it.
+- A real run took about 3 minutes with the free Gemini key. Show a finished result on stage and keep the live run as the backup.
+- One expectation is worth knowing: "before the end of next week" is deliberately not turned into a date, so that task is held for a manager (owner identified, deadline unresolved) instead of being guessed.
+- To refresh the benchmarks in the report, rerun the evaluation scripts ("How to test the Stage 6 functions", item 8) and replace `accuracy-report-rescored.json` and `verification-field-report-v3.json` in `backend`.
+
+## Production
+
+`docker-compose.prod.yml` runs the stack behind a TLS proxy with migrations as a separate step, health checks, restart policies and no development mounts. Fill in `.env.production.example`, run `scripts/check_production.py`, then follow `docs/DEPLOYMENT.md`. It has not been run on a real server (the demo is localhost), so test it on a spare machine before relying on it.
 
 ## Gemini key setup
 
@@ -179,6 +200,7 @@ People can register and sign in with a Google or Microsoft account instead of a 
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 30 | Access token lifetime (use a long value such as 1440 locally for Swagger testing) |
 | `ROOMS_ENABLED` | `false` | Turns on the native meeting rooms (see `docs/ROOMS.md`) |
 | `COMPOSE_FILE` | none | On Windows with a GPU: `docker-compose.yml;docker-compose.gpu.yml` (`:` instead of `;` on Linux and macOS) |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `RATE_LIMIT_HEAVY_PER_MINUTE`, `RATE_LIMIT_UPLOAD_PER_MINUTE` | `true`, 300, 30, 20 | Rate limit on every endpoint, per signed-in user or per address; 429 with `Retry-After` when exceeded (see `docs/DEPLOYMENT.md`) |
 | `MAIL_BACKEND` | `log` | `log` writes mail to the container log; `gmail` or `microsoft` sends for real |
 | `EMAIL_MAX_ATTEMPTS` | 6 | Delivery attempts per assignment email |
 | `REMINDER_MAX_LAG_HOURS` | 12 | A reminder later than this is skipped |
@@ -371,7 +393,8 @@ Read these numbers with care:
 
 - Grow the labelled accuracy and verification sets and hold some cases out from tuning.
 - Test chunking on a genuinely long recording, not only on small chunk sizes.
-- Run database-backed integration tests (the unit tests do not touch PostgreSQL); planned for Stage 9.
+- Database-backed integration tests: done in Stage 9 (`docs/TESTING.md`). They use the mock providers, so they prove the plumbing, not AI accuracy.
+- Stage 9 items deferred (not needed for a localhost demo): retention of old audio, logs and tokens; scheduled database backups with a restore test; alerts for stuck jobs, failing mail or a stale backup. `docs/DEPLOYMENT.md` has a manual `pg_dump` line until then.
 - Use a stronger or paid model for the final accuracy report if the judges score accuracy.
 
 **Email: done.** Gmail sending, emailed codes and email approval of logins work against a real Gmail account (see "What the email work added"). Microsoft Graph sending uses the same code path but has not been run against a real account.
@@ -380,7 +403,7 @@ Read these numbers with care:
 
 | Stage | Tier | Contents |
 | --- | --- | --- |
-| 9 | Must | Database-backed integration and end-to-end tests, production Docker config, rate limiting on all endpoints, retention, backups and alerts, one-command demo with a measured-accuracy report |
+| 9 | Must | **Done** for the demo: database-backed integration tests, production Docker config, rate limiting on all endpoints, one-command demo with measured-accuracy report. **Deferred:** retention, scheduled backups, alerts |
 | 10 | Should | Privacy and security: export and deletion, app-based two-factor (email approval of logins already exists), SSO, encrypted audio, redaction |
 | 11 | Could | Daily-work integrations: minutes approval, digests, escalation, Slack and Teams, Planner and Jira export, calendar |
 | 12 | Later | "Ask your meetings", semantic search, analytics, subtasks, multi-organisation, meeting bot |
@@ -393,10 +416,12 @@ Known limits today: no web front end (assignment and acknowledge links use `FRON
 - `app/services` business rules, verification, pipeline
 - `app/integrations` replaceable adapters (LLM, speech, diarization, mail)
 - `app/workers` Celery tasks and schedule
+- `app/utils/global_rate_limit.py` rate limiting on every endpoint
+- `docker-compose.yml` development, `docker-compose.prod.yml` production (with `deploy/Caddyfile`), `demo.cmd` one-command demo
 - `app/models` database tables; `migrations/` holds the Alembic history
 - `app/evaluation` datasets and scoring code
-- `app/tests` unit tests
-- `scripts/` superuser creation, evaluation tools, `room_bot.py` (runs a meeting without a front end) and `make_test_tracks.py` (tone files; mock Whisper only)
-- `docs/` architecture, Stage 6 verification notes, `ROOMS.md` (meeting rooms), integration guide, Postman collection
+- `app/tests` unit tests; `app/tests/integration` database-backed tests (run with `docker compose -f docker-compose.test.yml run --rm --build tests`)
+- `scripts/` superuser creation, `seed_demo.py`, `demo_run.py` and `demo_report.py` (the demo), `check_production.py`, evaluation tools, `room_bot.py` (runs a meeting without a front end) and `make_test_tracks.py` (tone files; mock Whisper only)
+- `docs/` architecture, `TESTING.md`, `DEPLOYMENT.md`, Stage 6 verification notes, `ROOMS.md` (meeting rooms), integration guide, Postman collection
 
 The earlier `STAGE6_*.md` files in this folder are patch notes from the Stage 6 iterations and can be kept as history.

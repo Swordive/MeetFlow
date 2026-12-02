@@ -1,12 +1,12 @@
 # MeetFlow: demo and measured accuracy report
 
-Generated 2026-12-02 10:19 UTC. Every figure below was produced by a run; the source and date of each is named next to it.
+Generated 2026-12-02 10:37 UTC. Every figure below was produced by a run; the source and date of each is named next to it.
 
 ## 1. Live demo run
 
 A scripted 16-line meeting was processed end to end through the real API, worker and database (openai, model gemini-3.1-flash-lite, 2026-12-02).
 
-- Processing time: **27.5 s**
+- Processing time: **15.2 s**
 - Result: **7 decisions, 2 tasks** (1 held for clarification)
 - Minutes produced as: DOCX, HTML, PDF
 

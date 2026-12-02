@@ -1,10 +1,10 @@
 {
-  "generated_at": "2026-12-02T10:19:03.627215+00:00",
+  "generated_at": "2026-12-02T10:37:38.018393+00:00",
   "llm_provider": "openai",
   "llm_model": "gemini-3.1-flash-lite",
-  "meeting_id": "bf31869a-defa-41a2-91f5-4cdfc7fc89b5",
+  "meeting_id": "4df88edf-c72a-4599-a4dd-f281a7d08bd1",
   "meeting_title": "Homingo Hardware Sprint Review (demo)",
-  "processing_seconds": 27.5,
+  "processing_seconds": 15.2,
   "counts": {
     "decisions": 7,
     "tasks": 2,
