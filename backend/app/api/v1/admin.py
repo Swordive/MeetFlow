@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Request, status
 
 from app.dependencies import AppSettings, CurrentUser, DbSession, Paging, RequireAdmin
-from app.schemas.admin import AuditLogRead, ConnectResponse, IntegrationStatus, SettingsRead, SettingsUpdate
+from app.schemas.admin import AuditLogRead, ConnectResponse, IntegrationStatus, SettingsRead, SettingsUpdate, TestEmailResult
 from app.schemas.analysis_feedback import AnalysisFeedbackSummary
 from app.schemas.common import Page, make_page
 from app.services import admin_service, analysis_feedback_service
@@ -53,6 +53,12 @@ async def integrations(db: DbSession, settings: AppSettings):
 async def connect(provider: str, db: DbSession, settings: AppSettings, user: CurrentUser):
     """Returns the provider's sign-in URL. Open it in a browser, sign in as the sending account and approve."""
     return ConnectResponse(authorization_url=admin_service.connect_url(settings, user, provider))
+
+
+@router.post("/integrations/test-email", response_model=TestEmailResult)
+async def test_email(request: Request, db: DbSession, settings: AppSettings, user: CurrentUser):
+    """Sends a test message to your own address through the configured mail provider and reports exactly what happened."""
+    return await admin_service.send_test_email(db, settings, user, _ip(request))
 
 
 @router.delete("/integrations/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)

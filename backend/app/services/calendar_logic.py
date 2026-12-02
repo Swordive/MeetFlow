@@ -26,7 +26,7 @@ def _utc(value: dt.datetime) -> str:
 
 def build_ics(*, uid: str, summary: str, description: str, start: dt.datetime, end: dt.datetime, url: str, now: dt.datetime) -> str:
     lines = [
-        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Meeting Intelligence//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MeetFlow//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
         "BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{_utc(now)}", f"DTSTART:{_utc(start)}", f"DTEND:{_utc(end)}",
         f"SUMMARY:{escape_text(summary)}", f"DESCRIPTION:{escape_text(description)}", f"URL:{url}", "LOCATION:Online meeting", "STATUS:CONFIRMED",
         "BEGIN:VALARM", "TRIGGER:-PT10M", "ACTION:DISPLAY", "DESCRIPTION:Meeting starts in 10 minutes", "END:VALARM",

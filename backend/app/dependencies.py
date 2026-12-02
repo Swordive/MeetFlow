@@ -4,7 +4,7 @@ from typing import Annotated
 
 import jwt
 from fastapi import Depends, HTTPException, Query, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
@@ -16,7 +16,10 @@ from app.utils.security import decode_access_token
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 
+# Swagger's Authorize dialog offers both: paste a token (HTTPBearer), or log in with email + password (POST /auth/token,
+# only while login e-mail approval is off).
 _bearer = HTTPBearer(auto_error=False)
+_password_form = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
 _UNAUTHORIZED = HTTPException(
     status.HTTP_401_UNAUTHORIZED, "Not authenticated", headers={"WWW-Authenticate": "Bearer"}
 )
@@ -26,15 +29,17 @@ ROLE_RANK = {Role.EMPLOYEE: 1, Role.MANAGER: 2, Role.ADMIN: 3, Role.SUPER_ADMIN:
 
 async def get_current_user(
     creds: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+    form_token: Annotated[str | None, Depends(_password_form)],
     db: DbSession,
     settings: AppSettings,
 ) -> User:
     """The token only identifies the user; role and active state are re-read from the database,
     so a deactivation or role change takes effect immediately."""
-    if creds is None:
+    token = creds.credentials if creds else form_token
+    if token is None:
         raise _UNAUTHORIZED
     try:
-        payload = decode_access_token(creds.credentials, settings)
+        payload = decode_access_token(token, settings)
         if payload.get("type") != "access":
             raise _UNAUTHORIZED
         user_id = uuid.UUID(payload["sub"])

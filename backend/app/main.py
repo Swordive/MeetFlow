@@ -31,6 +31,7 @@ app = FastAPI(
     docs_url="/docs" if not settings.is_production else None,
     redoc_url="/redoc" if not settings.is_production else None,
     lifespan=lifespan,
+    swagger_ui_parameters={"persistAuthorization": True},  # stay authorized after a page refresh
 )
 
 app.add_middleware(

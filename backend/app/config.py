@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # Application
-    app_name: str = "MeetingIntelligence"
+    app_name: str = "MeetFlow"
     app_env: str = "development"
     debug: bool = False
     secret_key: str = ""
@@ -32,9 +32,12 @@ class Settings(BaseSettings):
     jwt_access_token_expire_minutes: int = 30
     jwt_refresh_token_expire_days: int = 14
     require_email_verification: bool = True
+    otp_ttl_minutes: int = 10
+    otp_max_attempts: int = 5
+    login_email_approval: bool = False  # every password login must be approved by clicking a link in an e-mail
+    login_approval_ttl_minutes: int = 10
+    public_base_url: str = "http://localhost:8001"  # where the e-mailed approval link points (this API, until a front end exists)
     registration_requires_directory_match: bool = True  # only people in the employee directory may register
-    verification_token_expire_hours: int = 48
-    password_reset_expire_minutes: int = 60
     auth_rate_limit_per_minute: int = 10
     mail_backend: str = "log"  # log (development: writes mail to the log) | gmail | microsoft
     email_max_attempts: int = 6  # per assignment e-mail, with growing delays between attempts
@@ -86,6 +89,10 @@ class Settings(BaseSettings):
     microsoft_tenant_id: str = ""
     microsoft_redirect_uri: str = ""
     token_encryption_key: str = ""
+    # Sign in with Google / Microsoft (reuses the client ids and secrets above; each needs its own redirect URI)
+    google_login_redirect_uri: str = ""
+    microsoft_login_redirect_uri: str = ""
+    oauth_login_allowed_domains: str = ""  # comma-separated, e.g. "acme.com"; empty allows any
 
     # Stage 7
     ack_link_ttl_days: int = 14  # how long the one-click acknowledge link in an assignment e-mail works

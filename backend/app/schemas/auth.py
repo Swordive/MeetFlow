@@ -20,17 +20,30 @@ class RefreshRequest(BaseModel):
     refresh_token: str
 
 
-class TokenRequest(BaseModel):
-    token: str
-
-
 class EmailRequest(BaseModel):
     email: EmailStr
 
 
+class VerifyEmailRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=20)  # the 6-digit code from the email; spaces/dashes are ignored
+
+
 class ResetPasswordRequest(BaseModel):
-    token: str
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=20)
     new_password: str = Field(min_length=1, max_length=128)
+
+
+class LoginPending(BaseModel):
+    """Returned instead of tokens (status 202) when login e-mail approval is on."""
+    login_id: str
+    message: str
+    expires_in: int
+
+
+class LoginClaimRequest(BaseModel):
+    login_id: str = Field(min_length=20, max_length=200)
 
 
 class TokenPair(BaseModel):
@@ -61,3 +74,7 @@ class RoleUpdate(BaseModel):
 
 class ActiveUpdate(BaseModel):
     is_active: bool
+
+
+class OAuthExchangeRequest(BaseModel):
+    code: str = Field(min_length=20, max_length=200)

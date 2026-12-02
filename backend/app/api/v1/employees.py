@@ -5,13 +5,13 @@ from typing import Annotated
 from fastapi import APIRouter, File, Query, Request, UploadFile, status
 from sqlalchemy import select
 
-from app.dependencies import CurrentUser, DbSession, Paging, RequireAdmin, RequireManager
+from app.dependencies import AppSettings, CurrentUser, DbSession, Paging, RequireAdmin, RequireManager
 from app.models import Employee, SpeakerProfile
 from app.models.enums import EmployeeStatus
 from app.schemas.common import Page, make_page
-from app.schemas.employee import EmployeeCreate, EmployeeRead, EmployeeUpdate, ImportResult, VoiceProfileConsentRead
+from app.schemas.employee import EmployeeCreate, EmployeeRead, EmployeeUpdate, ImportResult, VoiceProfileConsentRead, VoiceProfileStatusRead
 from app.schemas.org import ProjectRead
-from app.services import employee_import, employee_service
+from app.services import employee_import, employee_service, voice_enrollment_service
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
 
@@ -89,13 +89,13 @@ async def grant_voice_profile_consent(request: Request, db: DbSession, actor: Cu
     await db.commit()
     return VoiceProfileConsentRead(
         consent_given=True, consent_at=profile.consent_at, enrolled=bool(profile.embedding),
-        message="Consent saved. A voice profile will be enrolled only after a clear self-introduction in a meeting.",
+        message="Consent saved. Upload a short voice sample with POST /employees/me/voice-profile/sample, or the profile is enrolled after a clear self-introduction in a meeting.",
     )
 
 
 @router.delete("/me/voice-profile", response_model=VoiceProfileConsentRead)
 async def revoke_voice_profile_consent(request: Request, db: DbSession, actor: CurrentUser):
-    """Revoke voice-profile consent and immediately delete the stored embedding."""
+    """Revoke voice-profile consent and immediately delete the stored voice vector and the kept recording."""
     if actor.employee_id is None:
         raise ServiceError(400, "Your account is not linked to an employee directory record.")
     profile = (await db.execute(
@@ -106,13 +106,66 @@ async def revoke_voice_profile_consent(request: Request, db: DbSession, actor: C
         profile.consent_at = None
         profile.embedding = None
         profile.embedding_model = None
+        voice_enrollment_service.delete_stored_sample(actor.employee_id)  # the kept recording goes too
         await audit(db, "speaker_profile.consent_revoked", actor_id=actor.id, entity_type="speaker_profile",
                     entity_id=profile.id, ip=_ip(request), details={"embedding_deleted": True})
         await db.commit()
     return VoiceProfileConsentRead(
         consent_given=False, consent_at=None, enrolled=False,
-        message="Consent revoked. Any stored voice embedding has been deleted.",
+        message="Consent revoked. The stored voice vector and any kept voice recording have been deleted.",
     )
+
+
+_SAMPLE_HELP = "A short recording (30-60 s is ideal) of ONLY this person speaking, in a quiet place. The recording is kept as a backup so the voice profile can be rebuilt; revoking consent deletes it."
+
+
+@router.get("/me/voice-profile", response_model=VoiceProfileStatusRead)
+async def my_voice_profile(db: DbSession, settings: AppSettings, actor: CurrentUser):
+    """Consent, whether a voice profile exists, and how the latest sample upload went."""
+    if actor.employee_id is None:
+        raise ServiceError(400, "Your account is not linked to an employee directory record.")
+    return await voice_enrollment_service.status_for(db, settings, actor, actor.employee_id)
+
+
+@router.post("/me/voice-profile/sample", response_model=VoiceProfileStatusRead, status_code=status.HTTP_202_ACCEPTED)
+async def upload_my_voice_sample(
+    request: Request, db: DbSession, settings: AppSettings, actor: CurrentUser,
+    file: Annotated[UploadFile, File(description=_SAMPLE_HELP)],
+):
+    """Enrol your voice from a recording. Needs consent first. Returns immediately; poll GET /employees/me/voice-profile."""
+    if actor.employee_id is None:
+        raise ServiceError(400, "Your account is not linked to an employee directory record.")
+    return await voice_enrollment_service.request_enrollment(db, settings, actor, actor.employee_id, file, _ip(request))
+
+
+@router.post("/me/voice-profile/rebuild", response_model=VoiceProfileStatusRead, status_code=status.HTTP_202_ACCEPTED)
+async def rebuild_my_voice_profile(request: Request, db: DbSession, settings: AppSettings, actor: CurrentUser):
+    """Recompute your voice profile from the kept recording (use after the speech model changed, or if the profile was lost)."""
+    if actor.employee_id is None:
+        raise ServiceError(400, "Your account is not linked to an employee directory record.")
+    return await voice_enrollment_service.request_rebuild(db, settings, actor, actor.employee_id, _ip(request))
+
+
+@router.get("/{employee_id}/voice-profile", response_model=VoiceProfileStatusRead, dependencies=[RequireAdmin])
+async def employee_voice_profile(employee_id: uuid.UUID, db: DbSession, settings: AppSettings, actor: CurrentUser):
+    return await voice_enrollment_service.status_for(db, settings, actor, employee_id)
+
+
+@router.post("/{employee_id}/voice-profile/sample", response_model=VoiceProfileStatusRead,
+             status_code=status.HTTP_202_ACCEPTED, dependencies=[RequireAdmin])
+async def upload_employee_voice_sample(
+    employee_id: uuid.UUID, request: Request, db: DbSession, settings: AppSettings, actor: CurrentUser,
+    file: Annotated[UploadFile, File(description=_SAMPLE_HELP)],
+):
+    """Admins can upload a sample for an employee, but only once that employee has given voice-profile consent."""
+    return await voice_enrollment_service.request_enrollment(db, settings, actor, employee_id, file, _ip(request))
+
+
+@router.post("/{employee_id}/voice-profile/rebuild", response_model=VoiceProfileStatusRead,
+             status_code=status.HTTP_202_ACCEPTED, dependencies=[RequireAdmin])
+async def rebuild_employee_voice_profile(employee_id: uuid.UUID, request: Request, db: DbSession, settings: AppSettings, actor: CurrentUser):
+    """Admins: recompute an employee's voice profile from their kept recording."""
+    return await voice_enrollment_service.request_rebuild(db, settings, actor, employee_id, _ip(request))
 
 
 @router.get("/{employee_id}", response_model=EmployeeRead, dependencies=[RequireManager])

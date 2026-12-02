@@ -14,7 +14,11 @@ async def oauth_callback(
     code: str | None = None, state: str | None = None, error: str | None = Query(default=None, max_length=200),
 ):
     """Where Google/Microsoft send the browser back. Authorised by the signed `state`, not by a login header."""
-    if error or not code or not state:
-        raise ServiceError(400, f"The provider did not complete the connection ({error or 'missing code'}).")
-    email = await admin_service.complete_connection(db, settings, provider, code, state, request.client.host if request.client else None)
-    return HTMLResponse(admin_service.success_page(email), headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    try:
+        if error or not code or not state:
+            raise ServiceError(400, f"The provider did not complete the connection ({error or 'missing code'}).")
+        email = await admin_service.complete_connection(db, settings, provider, code, state, request.client.host if request.client else None)
+    except ServiceError as exc:  # this page is opened in a browser: show a readable message, not JSON
+        return HTMLResponse(admin_service.error_page(exc.detail), status_code=exc.status_code, headers=headers)
+    return HTMLResponse(admin_service.success_page(email), headers=headers)

@@ -8,7 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.integrations import oauth
-from app.integrations.oauth_logic import build_authorization_url
+from app.integrations.mail_errors import MailError
+from app.integrations.mailer import get_mailer
+from app.integrations.oauth_logic import build_authorization_url, error_page  # noqa: F401  (error_page re-exported)
 from app.models import AuditLog, EmailLog, Employee, Notification, OAuthConnection, OrganisationSettings, Task, User
 from app.models.enums import OAuthProvider, Role
 from app.dependencies import ROLE_RANK
@@ -200,3 +202,26 @@ async def disconnect(db: AsyncSession, user: User, connection_id: uuid.UUID, ip:
 def success_page(email: str) -> str:
     return (f"<!doctype html><meta charset=utf-8><title>Connected</title><body style='font-family:system-ui;margin:3rem'>"
             f"<h2>Mail account connected</h2><p>{html.escape(email)} can now send task assignments. You can close this window.</p></body>")
+
+
+async def send_test_email(db: AsyncSession, settings: Settings, user: User, ip: str | None) -> dict:
+    """Sends a test message to the calling administrator through the configured provider, so the connection can be
+    checked in one call instead of running a whole meeting. Only ever sends to the administrator's own address."""
+    backend = settings.mail_backend
+    ok, message = False, ""
+    try:
+        await get_mailer(settings).send(
+            user.email, f"{settings.app_name} test email",
+            f"This is a test message from {settings.app_name}. If you can read it, your mail connection works.")
+        if backend == "log":
+            message = "MAIL_BACKEND is 'log', so nothing was really sent (the message is in the API log). Set MAIL_BACKEND to gmail or microsoft."
+        else:
+            ok, message = True, f"Test email sent to {user.email} through {backend}. Check that inbox (and spam)."
+    except MailError as exc:  # texts of MailError are written to be shown to administrators
+        message = str(exc)
+    except RuntimeError as exc:  # e.g. TOKEN_ENCRYPTION_KEY missing or not a valid key
+        message = str(exc)
+    await audit(db, "integration.test_email", actor_id=user.id, entity_type="user", entity_id=user.id, ip=ip,
+                details={"backend": backend, "ok": ok})
+    await db.commit()
+    return {"ok": ok, "mail_backend": backend, "sent_to": user.email, "message": message}

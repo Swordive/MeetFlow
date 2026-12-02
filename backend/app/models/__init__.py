@@ -2,7 +2,7 @@
 
 from app.models.audit_log import AuditLog
 from app.models.analysis_feedback import AnalysisFeedback
-from app.models.auth_token import RefreshToken, UserToken
+from app.models.auth_token import RefreshToken
 from app.models.base import Base
 from app.models.decision import DecisionEvidence, MeetingDecision
 from app.models.department import Department
@@ -33,5 +33,5 @@ __all__ = [
     "SpeakerProfile", "AudioFile", "MeetingTrack", "RoomBreakout", "RoomBreakoutMember", "RoomChatMessage", "RoomParticipant", "RoomRecording", "Meeting", "MeetingDocument", "MeetingParticipant",
     "MeetingTopic", "EmailLog", "Notification", "OAuthConnection", "ReminderLog",
     "OrganisationSettings", "Project", "ProjectMember", "Task", "TaskAssignment",
-    "TaskEvidence", "TaskUpdate", "TranscriptSegment", "User", "RefreshToken", "UserToken", "LiveSession",
+    "TaskEvidence", "TaskUpdate", "TranscriptSegment", "User", "RefreshToken", "LiveSession",
 ]

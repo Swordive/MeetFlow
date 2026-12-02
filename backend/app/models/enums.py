@@ -114,11 +114,6 @@ class OAuthProvider(enum.StrEnum):
     MICROSOFT = "MICROSOFT"
 
 
-class TokenPurpose(enum.StrEnum):
-    EMAIL_VERIFICATION = "EMAIL_VERIFICATION"
-    PASSWORD_RESET = "PASSWORD_RESET"
-
-
 class LiveSessionStatus(enum.StrEnum):
     ACTIVE = "ACTIVE"
     ENDED = "ENDED"

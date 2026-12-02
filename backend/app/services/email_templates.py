@@ -71,7 +71,7 @@ def build_assignment_email(d: AssignmentEmail) -> tuple[str, str, str]:
         text += [f"Acknowledge receipt with one click: {d.ack_url}", f"Or open your task dashboard: {d.dashboard_url}"]
     else:
         text += [f"Please acknowledge receipt through your task dashboard: {d.dashboard_url}"]
-    text += ["", "Regards,", d.organisation or "Project Meeting Assistant"]
+    text += ["", "Regards,", d.organisation or "MeetFlow"]
     return subject, "\n".join(text), _wrap(subject, rows, intro, d.dashboard_url, d.excerpt, d.ack_url)
 
 

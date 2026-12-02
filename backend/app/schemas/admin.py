@@ -130,6 +130,13 @@ class ConnectResponse(BaseModel):
     authorization_url: str
 
 
+class TestEmailResult(BaseModel):
+    ok: bool  # true only when a real provider accepted the message
+    mail_backend: str
+    sent_to: str
+    message: str
+
+
 class NotificationRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -60,3 +60,11 @@ class VoiceProfileConsentRead(BaseModel):
     consent_at: dt.datetime | None = None
     enrolled: bool = False
     message: str
+
+
+class VoiceProfileStatusRead(BaseModel):
+    consent_given: bool
+    enrolled: bool
+    sample_stored: bool = False  # a recording is kept so the profile can be rebuilt
+    enrollment_status: str | None = None  # PROCESSING | ENROLLED | FAILED (kept for an hour after the last upload)
+    message: str

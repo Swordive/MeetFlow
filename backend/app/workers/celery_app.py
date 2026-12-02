@@ -9,7 +9,7 @@ celery_app = Celery(
     "meeting_intelligence",
     broker=settings.broker_url,
     backend=settings.result_backend,
-    include=["app.workers.meeting_tasks", "app.workers.email_tasks", "app.workers.reminder_tasks", "app.workers.room_tasks"],
+    include=["app.workers.meeting_tasks", "app.workers.email_tasks", "app.workers.reminder_tasks", "app.workers.room_tasks", "app.workers.voice_tasks"],
 )
 
 celery_app.conf.update(
@@ -24,7 +24,7 @@ celery_app.conf.update(
     task_time_limit=60 * 60,
     task_soft_time_limit=55 * 60,
     task_default_queue="default",
-    task_routes={"meeting.*": {"queue": "pipeline"}, "email.*": {"queue": "email"}},  # long jobs and mail get their own queues
+    task_routes={"meeting.*": {"queue": "pipeline"}, "voice.*": {"queue": "pipeline"}, "email.*": {"queue": "email"}},  # long jobs and mail get their own queues
     beat_schedule={
         "abandon-stale-live-sessions": {"task": "live.cleanup_stale", "schedule": crontab(minute=15)},
         "send-pending-assignments": {"task": "email.dispatch_pending", "schedule": 120.0, "options": {"queue": "email"}},
