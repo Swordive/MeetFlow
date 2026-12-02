@@ -32,6 +32,10 @@ async def read_settings(db: AsyncSession, settings: Settings) -> SettingsRead:
         organisation_name=org.organisation_name, timezone=org.timezone, auto_assign_enabled=org.auto_assign_enabled,
         high_confidence_threshold=org.high_threshold, medium_confidence_threshold=org.medium_threshold,
         reminder_schedule_hours=org.reminder_schedule_hours, notify_managers_on_overdue=org.notify_managers_on_overdue,
+        task_escalation_enabled=org.task_escalation_enabled,
+        unacknowledged_escalation_hours=org.unacknowledged_escalation_hours,
+        overdue_escalation_hours=org.overdue_escalation_hours,
+        task_escalation_max_attempts=org.task_escalation_max_attempts,
         mom_formats=org.mom_formats, mom_template=org.mom_template, data_retention_days=row.data_retention_days if row else None,
         company_vocabulary=org.company_vocabulary)
 
@@ -49,6 +53,8 @@ async def update_settings(db: AsyncSession, settings: Settings, user: User, data
         raise ServiceError(422, "The medium threshold must be lower than the high threshold.")
     if "mom_formats" in changes:
         changes["mom_formats"] = list(changes["mom_formats"])
+    if "overdue_escalation_hours" in changes:
+        changes["overdue_escalation_hours"] = list(changes["overdue_escalation_hours"])
     for field, value in changes.items():
         if value is None and field != "data_retention_days":
             raise ServiceError(422, f"{field} cannot be null.")

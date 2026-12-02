@@ -1,5 +1,4 @@
 """Read access to what the pipeline produced: decisions, extracted tasks, minutes and their files."""
-import dataclasses
 import uuid
 from pathlib import Path
 
@@ -7,7 +6,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.config import Settings
 from app.dependencies import ROLE_RANK
 from app.models import Employee, Meeting, MeetingDecision, MeetingDocument, Task, TranscriptSegment, User
 from app.models.enums import DecisionKind, DocumentFormat, Role, TaskStatus
@@ -15,8 +13,7 @@ from app.schemas.outputs import DecisionEvidenceRead, DecisionRead, DocumentRead
 from app.services import meeting_service
 from app.services.document_service import EXTENSIONS, MEDIA_TYPES
 from app.services.errors import ServiceError
-from app.services.mom_service import build_context
-from app.services.org_settings_service import get_org_config
+from app.services.mom_approval_service import approval_read, ensure_review_access
 from app.utils.storage import get_storage
 from app.utils.validators import safe_filename
 
@@ -78,19 +75,35 @@ async def list_meeting_tasks(db: AsyncSession, user: User, meeting_id: uuid.UUID
     return out
 
 
-async def get_minutes(db: AsyncSession, settings: Settings, meeting: Meeting) -> MoMResponse:
+async def get_minutes(db: AsyncSession, meeting: Meeting, user: User) -> MoMResponse:
     if not meeting.analysis_json:
         raise ServiceError(409, "Minutes are not available yet: the meeting has not been analysed.")
-    org = await get_org_config(db, settings)
-    ctx = await build_context(db, meeting, org)
+    latest_doc, approval = await ensure_review_access(db, meeting, user)
+    if approval is not None and approval.minutes_snapshot is not None:
+        minutes = approval.minutes_snapshot
+    else:
+        # Legacy documents created before version snapshots were introduced remain
+        # reviewable through /download, but must not be previewed from mutable records.
+        minutes = {
+            "legacy_snapshot_unavailable": True,
+            "message": "This version predates stored minutes snapshots. Review its generated file for the exact content.",
+        }
     docs = (await db.execute(select(MeetingDocument).where(MeetingDocument.meeting_id == meeting.id)
                              .order_by(MeetingDocument.version.desc(), MeetingDocument.format))).scalars().all()
-    return MoMResponse(minutes=dataclasses.asdict(ctx), documents=[DocumentRead.model_validate(d) for d in docs])
+    return MoMResponse(
+        minutes=minutes,
+        documents=[DocumentRead.model_validate(d) for d in docs],
+        approval=approval_read(latest_doc, approval),
+    )
 
 
-async def get_document_file(db: AsyncSession, meeting: Meeting, fmt: DocumentFormat) -> tuple[Path, str, str]:
-    doc = (await db.execute(select(MeetingDocument).where(MeetingDocument.meeting_id == meeting.id, MeetingDocument.format == fmt)
-                            .order_by(MeetingDocument.version.desc()).limit(1))).scalar_one_or_none()
+async def get_document_file(db: AsyncSession, meeting: Meeting, fmt: DocumentFormat, user: User) -> tuple[Path, str, str]:
+    latest_doc, _ = await ensure_review_access(db, meeting, user)
+    doc = (await db.execute(select(MeetingDocument).where(
+        MeetingDocument.meeting_id == meeting.id,
+        MeetingDocument.format == fmt,
+        MeetingDocument.version == latest_doc.version,
+    ).limit(1))).scalar_one_or_none()
     storage = get_storage()
     if doc is None or not storage.exists(doc.storage_key):
         raise ServiceError(404, f"No {fmt.value} minutes have been generated for this meeting yet.")

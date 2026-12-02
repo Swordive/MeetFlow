@@ -18,6 +18,12 @@ class OrganisationSettings(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Offsets in hours relative to the deadline; negative = before, 0 = on, positive = after.
     reminder_schedule_hours: Mapped[list[int]] = mapped_column(JSONB, default=lambda: [-48, -24, 0, 24])
     notify_managers_on_overdue: Mapped[bool] = mapped_column(Boolean, default=True)
+    task_escalation_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    unacknowledged_escalation_hours: Mapped[int] = mapped_column(Integer, default=24, server_default="24")
+    overdue_escalation_hours: Mapped[list[int]] = mapped_column(
+        JSONB, default=lambda: [72, 168], server_default=text("'[72, 168]'::jsonb"), nullable=False
+    )
+    task_escalation_max_attempts: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
     mom_formats: Mapped[list[str]] = mapped_column(JSONB, default=lambda: ["PDF", "DOCX", "HTML"])
     mom_template: Mapped[str] = mapped_column(String(100), default="default")
     data_retention_days: Mapped[int | None] = mapped_column(Integer)

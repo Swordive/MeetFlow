@@ -77,6 +77,20 @@ class AssignmentHistoryRead(BaseModel):
     reason: str | None
 
 
+class TaskEscalationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    escalation_key: str
+    recipient_name: str
+    recipient_role: str
+    status: str
+    attempts: int
+    created_at: dt.datetime
+    sent_at: dt.datetime | None
+
+
 class TaskHistory(BaseModel):
     updates: list[TaskUpdateRead]
     assignments: list[AssignmentHistoryRead]
+    escalations: list[TaskEscalationRead] = Field(default_factory=list)

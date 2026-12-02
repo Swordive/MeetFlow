@@ -11,7 +11,7 @@ REQUIRED_TABLES = {
     "meeting_participants", "audio_files", "transcript_segments", "speaker_profiles",
     "meeting_decisions", "meeting_topics", "tasks", "task_assignments", "task_updates",
     "task_evidence", "notifications", "email_logs", "reminder_logs", "audit_logs",
-    "oauth_connections", "analysis_feedback",
+    "oauth_connections", "analysis_feedback", "meeting_mom_approvals",
 }
 
 

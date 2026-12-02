@@ -2,6 +2,7 @@
 recording -> transcript -> speakers -> analysis -> minutes -> tasks -> assignment e-mails -> follow-up."""
 import datetime as dt
 import uuid
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 
@@ -29,8 +30,20 @@ async def setup_people(sessions):
 
 
 async def create_meeting_with_audio(client, headers, people, tag="a") -> str:
+    # MockTranscriber always says the confirmed tasks are due Thursday and Friday.
+    # Anchor the meeting to the next Wednesday in the organisation timezone so those
+    # weekday-only deadlines remain unambiguous regardless of when the test suite runs.
+    tz = ZoneInfo("Asia/Kolkata")
+    today = dt.datetime.now(tz).date()
+    days_until_wednesday = (2 - today.weekday()) % 7
+    meeting_day = today + dt.timedelta(days=days_until_wednesday)
+    scheduled_start = dt.datetime.combine(meeting_day, dt.time(10, 0), tzinfo=tz)
     r = await client.post(f"{API}/meetings", headers=headers, json={
-        "title": "Hardware status", "participant_employee_ids": [str(p.id) for p in people]})
+        "title": "Hardware status",
+        "scheduled_start": scheduled_start.isoformat(),
+        "timezone": "Asia/Kolkata",
+        "participant_employee_ids": [str(p.id) for p in people],
+    })
     assert r.status_code == 201, r.text
     meeting_id = r.json()["id"]
     assert (await client.post(f"{API}/meetings/{meeting_id}/consent", headers=headers)).status_code == 200

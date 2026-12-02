@@ -60,3 +60,16 @@ async def _cleanup_stale() -> int:
 @celery_app.task(name="live.cleanup_stale")
 def cleanup_stale_live_sessions() -> int:
     return asyncio.run(_cleanup_stale())
+
+
+async def _revise_mom(meeting_id: str, source_version: int) -> None:
+    from app.services.mom_revision_service import generate_revision
+
+    async with worker_sessionmaker() as sessions:
+        await generate_revision(sessions, get_settings(), uuid.UUID(meeting_id), source_version)
+
+
+@celery_app.task(name="meeting.revise_mom", acks_late=True)
+def revise_mom_task(meeting_id: str, source_version: int) -> None:
+    """Create a new pending MoM version from a rejected version's evidence-grounded revision."""
+    asyncio.run(_revise_mom(meeting_id, source_version))

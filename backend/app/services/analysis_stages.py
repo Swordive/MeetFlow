@@ -3,6 +3,7 @@
 Order of execution is ANALYZING -> EXTRACTING_TASKS -> GENERATING_MOM so the minutes can list the
 assigned tasks. Each stage reads what the previous one stored, so any of them can be retried alone."""
 import asyncio
+import dataclasses
 import hashlib
 import logging
 import uuid
@@ -14,8 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.integrations.llm_client import get_llm_client
 from app.models import (
-    DecisionEvidence, Employee, Meeting, MeetingDecision, MeetingDocument, MeetingParticipant, MeetingTopic,
-    ProjectMember, Task, TaskEvidence, TaskUpdate, TranscriptSegment,
+    DecisionEvidence, Employee, Meeting, MeetingDecision, MeetingDocument, MeetingMoMApproval, MeetingParticipant,
+    MeetingTopic, ProjectMember, Task, TaskEvidence, TaskUpdate, TranscriptSegment, User,
 )
 from app.models.enums import (
     ConfidenceBand, DecisionKind, DocumentFormat, EmployeeStatus, EvidenceRole, NotificationType, TaskPriority, TaskStatus, TaskUpdateType,
@@ -442,6 +443,9 @@ async def stage_generate_mom(ctx: PipelineContext) -> None:
         version = max(existing, default=0) + 1
         org = await get_org_config(db, ctx.settings)
         mom = await build_context(db, meeting, org)
+        creator_user_id = meeting.created_by_user_id
+        organiser_id = meeting.organiser_id
+        meeting_title = meeting.title
 
     custom = Path(ctx.settings.mom_template_dir) if ctx.settings.mom_template_dir else None
     storage = get_storage()
@@ -457,6 +461,38 @@ async def stage_generate_mom(ctx: PipelineContext) -> None:
     async with ctx.sessions() as db:
         db.add_all(MeetingDocument(meeting_id=ctx.meeting_id, format=f, version=version, template_name=org.mom_template,
                                    storage_key=k, size_bytes=n) for f, k, n in saved)
+        db.add(MeetingMoMApproval(
+            meeting_id=ctx.meeting_id,
+            version=version,
+            status="PENDING",
+            minutes_snapshot=dataclasses.asdict(mom),
+        ))
+        await notify(
+            db,
+            creator_user_id,
+            NotificationType.MEETING_MOM_PENDING_APPROVAL,
+            f"Minutes ready for approval: {meeting_title}",
+            f"Version {version} is ready. Review and approve it before it becomes available to meeting participants.",
+            ctx.meeting_id,
+        )
+        if organiser_id is not None:
+            organiser_query = select(User.id).where(
+                User.employee_id == organiser_id,
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+            )
+            if creator_user_id is not None:
+                organiser_query = organiser_query.where(User.id != creator_user_id)
+            organiser_user_ids = (await db.execute(organiser_query)).scalars().all()
+            for organiser_user_id in organiser_user_ids:
+                await notify(
+                    db,
+                    organiser_user_id,
+                    NotificationType.MEETING_MOM_PENDING_APPROVAL,
+                    f"Minutes ready for approval: {meeting_title}",
+                    f"Version {version} is ready. Review and approve it before it becomes available to meeting participants.",
+                    ctx.meeting_id,
+                )
         await audit(db, "meeting.mom_generated", entity_type="meeting", entity_id=ctx.meeting_id,
-                    details={"version": version, "formats": [f.value for f, _, _ in saved]})
+                    details={"version": version, "formats": [f.value for f, _, _ in saved], "approval_status": "PENDING"})
         await db.commit()

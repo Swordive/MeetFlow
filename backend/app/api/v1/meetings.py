@@ -14,12 +14,18 @@ from app.schemas.meeting import (
     AudioFileRead, MeetingCreate, MeetingDetail, MeetingRead, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
     ProcessAccepted, ProcessRequest,
 )
-from app.schemas.outputs import DecisionRead, MoMResponse, TaskRead
+from app.schemas.outputs import (
+    DecisionRead, MoMApprovalApproveRequest, MoMApprovalRead, MoMApprovalRejectRequest, MoMRevisionRequest,
+    MoMResponse, TaskRead,
+)
 from app.schemas.stage7 import SegmentCorrectionHistoryItem, SegmentCorrectionRequest, SegmentCorrectionResult
 from app.schemas.stage8 import DoNotProcessRequest
 from app.schemas.tracks import TrackRead, TrackUpdate, TrackUploadResult
 from app.schemas.transcript import SegmentRead, SpeakerCorrection, SpeakerRead
-from app.services import analysis_feedback_service, meeting_outputs_service, meeting_service, track_service, transcript_service
+from app.services import (
+    analysis_feedback_service, meeting_outputs_service, meeting_service, mom_approval_service, mom_revision_service,
+    track_service, transcript_service,
+)
 
 router = APIRouter(prefix="/meetings", tags=["meetings"])
 
@@ -214,10 +220,66 @@ async def list_meeting_tasks(meeting_id: uuid.UUID, db: DbSession, user: Current
 
 
 @router.get("/{meeting_id}/mom", response_model=MoMResponse)
-async def get_mom(meeting_id: uuid.UUID, db: DbSession, settings: AppSettings, user: CurrentUser):
-    """The minutes as structured data, plus the list of generated files."""
+async def get_mom(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    """The minutes and generated files. Non-approvers see them only after approval."""
     meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
-    return await meeting_outputs_service.get_minutes(db, settings, meeting)
+    return await meeting_outputs_service.get_minutes(db, meeting, user)
+
+
+@router.get("/{meeting_id}/mom/approval", response_model=MoMApprovalRead)
+async def get_mom_approval(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
+    """Read the latest review state. Only reviewers receive notes, AI changes and transcript evidence."""
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    result = await mom_approval_service.latest_approval_read(db, meeting.id)
+    if not mom_approval_service.can_approve_mom(user, meeting):
+        return result.model_copy(update={
+            "reviewer_user_id": None,
+            "review_note": None,
+            "admin_override": False,
+            "revision_requested_at": None,
+            "revision_started_at": None,
+            "revision_requested_by_user_id": None,
+            "revision_error": None,
+            "revision_generated_version": None,
+            "revision_of_version": None,
+            "revision_summary": None,
+            "revision_changes": [],
+            "revision_unresolved_points": [],
+        })
+    return result
+
+
+@router.post("/{meeting_id}/mom/approve", response_model=MoMApprovalRead)
+async def approve_mom(
+    meeting_id: uuid.UUID, body: MoMApprovalApproveRequest, request: Request, db: DbSession, user: CurrentUser,
+):
+    """Approve the latest version. Only its creator, organiser or an admin may do this."""
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await mom_approval_service.approve_mom(db, meeting, user, body.note, _ip(request))
+
+
+@router.post("/{meeting_id}/mom/reject", response_model=MoMApprovalRead)
+async def reject_mom(
+    meeting_id: uuid.UUID, body: MoMApprovalRejectRequest, request: Request, db: DbSession, user: CurrentUser,
+):
+    """Reject the latest version with a required note describing what needs correction."""
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await mom_approval_service.reject_mom(db, meeting, user, body.note, _ip(request))
+
+
+@router.post("/{meeting_id}/mom/revise", response_model=MoMApprovalRead, status_code=status.HTTP_202_ACCEPTED)
+async def request_mom_revision(
+    meeting_id: uuid.UUID, body: MoMRevisionRequest, request: Request, db: DbSession, user: CurrentUser,
+):
+    """Ask AI to prepare an evidence-grounded revision of the latest rejected minutes.
+
+    A new MoM version is created as PENDING only after the background job succeeds. It still
+    requires human approval before participants can access it.
+    """
+    meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
+    return await mom_revision_service.request_revision(
+        db, meeting, user, body.additional_instructions, _ip(request)
+    )
 
 
 @router.get("/{meeting_id}/download")
@@ -226,7 +288,7 @@ async def download_mom(
 ):
     """Download the latest generated minutes in the requested format."""
     meeting = await meeting_service.get_visible_meeting(db, user, meeting_id)
-    path, filename, media_type = await meeting_outputs_service.get_document_file(db, meeting, format)
+    path, filename, media_type = await meeting_outputs_service.get_document_file(db, meeting, format, user)
     headers = {"X-Content-Type-Options": "nosniff"}
     if format == DocumentFormat.HTML:  # never let a downloaded page run scripts or load anything
         headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"

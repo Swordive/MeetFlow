@@ -4,7 +4,7 @@ Turns a recorded meeting into documentation and tracked work, *from conversation
 
 The LLM extracts information; the backend decides. Raw model output never directly creates a task or sends an email.
 
-Status as of 2 December 2026: Stages 1 to 9 are complete for the hackathon scope (localhost demo). Stage 9 delivered database-backed integration tests (`docs/TESTING.md`), a production Docker config and rate limiting on every endpoint (`docs/DEPLOYMENT.md`), and a one-command demo with a measured-accuracy report (see "Hackathon demo"). Retention, scheduled backups and alerts were deferred (see "What is left"). Stage 10 is next. Email is done: sending through Gmail, emailed verification and reset codes, and email approval of logins have been tested against a real Gmail account (see "Sending real email", "Register, verify and reset with email codes" and "Login approval by email link"). The code lives in the `backend` folder, so every command below is run from there and every path (`app/`, `scripts/`, `docs/`) is relative to it.
+Status as of 3 December 2026: Stages 1–9 are implemented for the hackathon/local-demo scope, and all six Stage 11 daily-work integration features (11.1–11.6) are implemented in the backend. Stage 10 is intentionally deferred for later planning; Stage 12 remains a future product backlog. Stage 9 added database-backed integration tests ([`backend/docs/TESTING.md`](backend/docs/TESTING.md)), a production Docker configuration and rate limiting ([`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md)), plus a one-command demo with a measured-accuracy report (see "Hackathon demo"). Gmail sending, emailed verification/reset codes and email approval of logins have been exercised against a real Gmail account. Stage 11 adds versioned MoM approval and evidence-grounded revision, daily digests, task escalation, Slack/Teams notifications, Planner/Jira task export, and Google/Outlook calendar sync; each feature has its own implementation guide under `backend/docs/`. The project is backend-only: every command below is run from `backend/`, and paths such as `app/`, `scripts/` and `docs/` are relative to that directory.
 
 
 ## Overview
@@ -198,12 +198,18 @@ People can register and sign in with a Google or Microsoft account instead of a 
 | `OTP_TTL_MINUTES`, `OTP_MAX_ATTEMPTS` | 10, 5 | Emailed codes for verification and password reset: how long a code lasts, and how many wrong tries cancel it |
 | `LOGIN_EMAIL_APPROVAL`, `LOGIN_APPROVAL_TTL_MINUTES`, `PUBLIC_BASE_URL` | `false`, 10, `http://localhost:8001` | Every password login must be approved by pressing Approve on an emailed link; how long that link lasts; the address the link opens |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 30 | Access token lifetime (use a long value such as 1440 locally for Swagger testing) |
+| `DEFAULT_TIMEZONE` | `Asia/Kolkata` | Fallback organisation timezone for scheduled digests and task-reminder/escalation calculations |
 | `ROOMS_ENABLED` | `false` | Turns on the native meeting rooms (see `docs/ROOMS.md`) |
 | `COMPOSE_FILE` | none | On Windows with a GPU: `docker-compose.yml;docker-compose.gpu.yml` (`:` instead of `;` on Linux and macOS) |
 | `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `RATE_LIMIT_HEAVY_PER_MINUTE`, `RATE_LIMIT_UPLOAD_PER_MINUTE` | `true`, 300, 30, 20 | Rate limit on every endpoint, per signed-in user or per address; 429 with `Retry-After` when exceeded (see `docs/DEPLOYMENT.md`) |
 | `MAIL_BACKEND` | `log` | `log` writes mail to the container log; `gmail` or `microsoft` sends for real |
 | `EMAIL_MAX_ATTEMPTS` | 6 | Delivery attempts per assignment email |
 | `REMINDER_MAX_LAG_HOURS` | 12 | A reminder later than this is skipped |
+| `TOKEN_ENCRYPTION_KEY` | empty | Fernet key for stored OAuth tokens, chat webhook URLs and external integration credentials; required when those connections are used |
+| `DAILY_DIGEST_ENABLED`, `DAILY_DIGEST_SEND_HOUR`, `DAILY_DIGEST_MAX_ATTEMPTS` | `true`, `9`, `3` | Daily employee digest switch, organisation-local send hour and retry budget |
+| `CHAT_WEBHOOK_MAX_ATTEMPTS`, `CHAT_WEBHOOK_BATCH_SIZE` | `5`, `50` | Slack/Teams outbox retry budget and worker batch size |
+| `TASK_EXPORT_MAX_ATTEMPTS`, `TASK_EXPORT_BATCH_SIZE` | `3`, `20` | Planner/Jira export retry budget and worker batch size |
+| `GOOGLE_CALENDAR_REDIRECT_URI`, `MICROSOFT_CALENDAR_REDIRECT_URI` | empty | Separate Google and Microsoft Calendar OAuth callback URLs; they reuse the existing provider client IDs/secrets |
 
 Real transcription and diarization need a build with `INSTALL_ML=true`. See `.env.example` for every setting.
 
@@ -217,6 +223,24 @@ Real transcription and diarization need a build with `INSTALL_ML=true`. See `.en
 6. Review `/transcript`, `/speakers`, `/decisions`, `/tasks`, `/mom`, `/download?format=pdf`.
 7. Verified tasks are emailed automatically. Settle flagged tasks with `POST /tasks/{id}/resolve`.
 8. With `MAIL_BACKEND=log`, assignment and reminder emails appear in `docker compose logs worker`.
+
+## Run the full test suite
+
+Run this from the `backend/` folder on Windows cmd (or any terminal with Docker Compose):
+
+```cmd
+docker compose -p backend-test -f docker-compose.test.yml run --rm --build tests
+```
+
+The `backend-test` project name gives the disposable test stack its own containers and network, separate from the development stack. The test compose file starts an isolated PostgreSQL database and Redis service; it does not use the development database. The suite includes unit tests and PostgreSQL-backed API/integration tests. The LLM, speech and mail providers are mocked in tests, so the suite verifies application behaviour and integration plumbing, not live provider quality or third-party account permissions.
+
+When you want to remove the disposable test services and volumes afterwards:
+
+```cmd
+docker compose -p backend-test -f docker-compose.test.yml down -v
+```
+
+For test design and fixture details, see [`backend/docs/TESTING.md`](backend/docs/TESTING.md).
 
 ## What Stage 6 added
 
@@ -387,40 +411,52 @@ Read these numbers with care:
 - The verification score went from 0.85 (first field run) to 0.92 to 1.0 across three runs, and a scope guard was added in response to a failure seen in that same 13-case set. Treat the latest 1.0 as tuned on its own test set and add held-out cases before quoting it.
 - Verification counts in the accuracy report show workflow coverage, not verifier accuracy.
 
-## What is left
+## Stage 11: Daily-work integrations (implemented)
 
-**Stage 6 follow-ups (small, worth doing before claiming accuracy):**
+Stage 11 is implemented in the backend. It adds minutes approval and AI-assisted revision, daily work digests, task escalation, Slack and Microsoft Teams notifications, Microsoft Planner and Jira task export, and Google Calendar and Microsoft Outlook Calendar integration. These are backend/API capabilities; administration is currently through the API. See the `backend/docs/STAGE11_*.md` guides for setup and usage details.
 
-- Grow the labelled accuracy and verification sets and hold some cases out from tuning.
-- Test chunking on a genuinely long recording, not only on small chunk sizes.
-- Database-backed integration tests: done in Stage 9 (`docs/TESTING.md`). They use the mock providers, so they prove the plumbing, not AI accuracy.
-- Stage 9 items deferred (not needed for a localhost demo): retention of old audio, logs and tokens; scheduled database backups with a restore test; alerts for stuck jobs, failing mail or a stale backup. `docs/DEPLOYMENT.md` has a manual `pg_dump` line until then.
-- Use a stronger or paid model for the final accuracy report if the judges score accuracy.
-
-**Email: done.** Gmail sending, emailed codes and email approval of logins work against a real Gmail account (see "What the email work added"). Microsoft Graph sending uses the same code path but has not been run against a real account.
+## Remaining stages and roadmap
 
 **Next stages (backend only; a separate team builds the front end):**
 
 | Stage | Tier | Contents |
 | --- | --- | --- |
-| 9 | Must | **Done** for the demo: database-backed integration tests, production Docker config, rate limiting on all endpoints, one-command demo with measured-accuracy report. **Deferred:** retention, scheduled backups, alerts |
-| 10 | Should | Privacy and security: export and deletion, app-based two-factor (email approval of logins already exists), SSO, encrypted audio, redaction |
-| 11 | Could | Daily-work integrations: minutes approval, digests, escalation, Slack and Teams, Planner and Jira export, calendar |
-| 12 | Later | "Ask your meetings", semantic search, analytics, subtasks, multi-organisation, meeting bot |
+| 10 | Should (deferred) | Privacy and security: export and deletion, app-based two-factor authentication, SSO, encrypted audio, and redaction. Scope and acceptance criteria to be decided when this stage resumes. |
+| 12 | Later | Ask your meetings, semantic search, analytics, subtasks, multi-organisation support, and meeting bot. |
 
-Known limits today: no web front end (assignment and acknowledge links use `FRONTEND_BASE_URL`; the login approval link opens this API), PDF text in Indian scripts needs extra fonts, Microsoft Graph sending, live WebSocket recording and CSV import against real files have not been exercised, and guests joining rooms from the internet need a public address or a relay (TURN), which is a deployment step.
+## Remaining work and known limits
+
+**Evaluation follow-ups**
+
+- Grow the labelled accuracy and verification datasets and hold cases out from prompt tuning. The current datasets are small and synthetic; reported scores are diagnostics, not production accuracy guarantees.
+- Test transcript chunking on genuinely long recordings, not only with small configured chunk sizes.
+- Use a stronger or paid model and a held-out dataset for any final accuracy report where model quality is being evaluated.
+
+**Operations follow-ups**
+
+- Audio/log/token retention policies, scheduled database backups with a tested restore, and alerts for stuck jobs, failing mail or stale backups remain operational follow-ups. `backend/docs/DEPLOYMENT.md` includes deployment guidance and a manual `pg_dump` command.
+- Test the production Compose/TLS setup on a separate machine before relying on it; the main demonstrated workflow is a localhost setup.
+- Complete live-provider acceptance checks in the actual organisation tenants: Microsoft Graph mail, Slack/Teams webhooks, Planner, Jira and both calendar providers require real credentials, permissions and destination resources.
+
+**Product limits**
+
+- There is no web front end in this repository. The API and Swagger docs are the current interface; a separate front-end project is needed for employee and administrator screens. Assignment and acknowledgement links use `FRONTEND_BASE_URL`; the login approval link opens the API.
+- Calendar sync is explicitly one-way and manager-triggered. It targets one primary calendar per connection, checks conflicts only on that connected account's primary calendar, and does not import external changes.
+- Planner/Jira exports are one-way snapshots, not continuous bidirectional sync. Employee assignment requires explicit external-user mappings.
+- PDF text in Indian scripts may need additional fonts. Guests joining meeting rooms from the public internet need a public address or a relay (TURN).
+- Stages 10 and 12 remain unimplemented; see the roadmap table above.
 
 ## Project layout (inside `backend/`)
 
 - `app/api/v1` thin HTTP routes
 - `app/services` business rules, verification, pipeline
-- `app/integrations` replaceable adapters (LLM, speech, diarization, mail)
+- `app/integrations` replaceable adapters (LLM, speech, diarization, mail, chat, project-management and calendar providers)
 - `app/workers` Celery tasks and schedule
 - `app/utils/global_rate_limit.py` rate limiting on every endpoint
 - `docker-compose.yml` development, `docker-compose.prod.yml` production (with `deploy/Caddyfile`), `demo.cmd` one-command demo
 - `app/models` database tables; `migrations/` holds the Alembic history
 - `app/evaluation` datasets and scoring code
-- `app/tests` unit tests; `app/tests/integration` database-backed tests (run with `docker compose -f docker-compose.test.yml run --rm --build tests`)
+- `app/tests` unit tests; `app/tests/integration` database-backed tests (run with `docker compose -p backend-test -f docker-compose.test.yml run --rm --build tests`)
 - `scripts/` superuser creation, `seed_demo.py`, `demo_run.py` and `demo_report.py` (the demo), `check_production.py`, evaluation tools, `room_bot.py` (runs a meeting without a front end) and `make_test_tracks.py` (tone files; mock Whisper only)
 - `docs/` architecture, `TESTING.md`, `DEPLOYMENT.md`, Stage 6 verification notes, `ROOMS.md` (meeting rooms), integration guide, Postman collection
 

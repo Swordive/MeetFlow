@@ -1,7 +1,8 @@
 import datetime as dt
 import uuid
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from app.models.enums import ConfidenceBand, DecisionKind, DocumentFormat, EvidenceRole, TaskPriority, TaskStatus
 
@@ -95,6 +96,55 @@ class DocumentRead(BaseModel):
     created_at: dt.datetime
 
 
+class MoMApprovalRead(BaseModel):
+    version: int
+    status: Literal["PENDING", "APPROVED", "REJECTED"]
+    submitted_at: dt.datetime
+    reviewed_at: dt.datetime | None = None
+    reviewer_user_id: uuid.UUID | None = None
+    review_note: str | None = None
+    admin_override: bool = False
+    revision_status: Literal["NOT_REQUESTED", "QUEUED", "GENERATING", "COMPLETED", "FAILED"] = "NOT_REQUESTED"
+    revision_requested_at: dt.datetime | None = None
+    revision_started_at: dt.datetime | None = None
+    revision_requested_by_user_id: uuid.UUID | None = None
+    revision_error: str | None = None
+    revision_generated_version: int | None = None
+    revision_of_version: int | None = None
+    revision_summary: str | None = None
+    revision_changes: list[dict] = Field(default_factory=list)
+    revision_unresolved_points: list[str] = Field(default_factory=list)
+
+
+class MoMRevisionRequest(BaseModel):
+    additional_instructions: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("additional_instructions")
+    @classmethod
+    def _instructions_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
+
+
+class MoMApprovalApproveRequest(BaseModel):
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class MoMApprovalRejectRequest(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("note")
+    @classmethod
+    def _note_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A rejection note is required.")
+        return value
+
+
 class MoMResponse(BaseModel):
     minutes: dict
     documents: list[DocumentRead]
+    approval: MoMApprovalRead

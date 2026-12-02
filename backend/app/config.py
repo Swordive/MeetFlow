@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     dispatch_batch_size: int = 50
     reminder_anchor_hour: int = 9  # reminders are anchored to this local hour of the deadline day
     reminder_max_lag_hours: float = 12.0  # a reminder this much later than scheduled is skipped, not sent late
+    daily_digest_enabled: bool = True  # organisation-wide switch for the morning employee digest
+    daily_digest_send_hour: int = 9  # local organisation time; the scheduler checks every 15 minutes
+    daily_digest_max_attempts: int = 3  # failed digest deliveries are retried on later scheduler scans
+    chat_webhook_max_attempts: int = 5  # retry budget for Slack/Teams delivery outbox
+    chat_webhook_batch_size: int = 50
+    task_export_max_attempts: int = 3  # retry budget for Jira/Planner task exports
+    task_export_batch_size: int = 20
 
     # Speech and speaker providers (Stage 3)
     whisper_provider: str = "mock"  # mock | faster_whisper | openai   (mock is refused in production)
@@ -94,6 +101,9 @@ class Settings(BaseSettings):
     microsoft_client_secret: str = ""
     microsoft_tenant_id: str = ""
     microsoft_redirect_uri: str = ""
+    # Separate calendar redirects and token records keep Calendar scopes independent from Mail.Send.
+    google_calendar_redirect_uri: str = ""
+    microsoft_calendar_redirect_uri: str = ""
     token_encryption_key: str = ""
     # Sign in with Google / Microsoft (reuses the client ids and secrets above; each needs its own redirect URI)
     google_login_redirect_uri: str = ""
@@ -159,6 +169,8 @@ class Settings(BaseSettings):
             problems.append("DEBUG must be false")
         if self.mail_backend.lower() != "log" and not self.token_encryption_key:
             problems.append("TOKEN_ENCRYPTION_KEY is required when MAIL_BACKEND sends real mail")
+        if (self.google_calendar_redirect_uri or self.microsoft_calendar_redirect_uri) and not self.token_encryption_key:
+            problems.append("TOKEN_ENCRYPTION_KEY is required when calendar OAuth connections are configured")
         if self.rooms_enabled and (self.livekit_api_secret == "change-me-livekit-secret-change-me-0000" or len(self.livekit_api_secret) < 32):
             problems.append("LIVEKIT_API_SECRET must be your own secret of at least 32 characters when ROOMS_ENABLED=true")
         if not self.rate_limit_enabled:

@@ -5,10 +5,13 @@ from typing import Annotated
 from fastapi import APIRouter, Query, Request, status
 
 from app.dependencies import AppSettings, CurrentUser, DbSession, Paging, RequireAdmin
+from app.schemas.chat_integrations import (ChatWebhookCreate, ChatWebhookDeliveryRead, ChatWebhookRead,
+                                            ChatWebhookTestResult, ChatWebhookUpdate)
 from app.schemas.admin import AuditLogRead, ConnectResponse, IntegrationStatus, SettingsRead, SettingsUpdate, TestEmailResult
 from app.schemas.analysis_feedback import AnalysisFeedbackSummary
+from app.schemas.calendar_integrations import CalendarConnectResponse, CalendarConnectionRead
 from app.schemas.common import Page, make_page
-from app.services import admin_service, analysis_feedback_service
+from app.services import admin_service, analysis_feedback_service, calendar_service, chat_integration_service
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[RequireAdmin])
 
@@ -64,3 +67,53 @@ async def test_email(request: Request, db: DbSession, settings: AppSettings, use
 @router.delete("/integrations/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def disconnect(connection_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
     await admin_service.disconnect(db, user, connection_id, _ip(request))
+
+
+@router.get("/chat-integrations", response_model=list[ChatWebhookRead])
+async def chat_integrations(db: DbSession):
+    """Configured Slack Incoming Webhooks and Microsoft Teams Workflows destinations. Secret URLs are never returned."""
+    return await chat_integration_service.list_webhooks(db)
+
+
+@router.post("/chat-integrations", response_model=ChatWebhookRead, status_code=status.HTTP_201_CREATED)
+async def create_chat_integration(body: ChatWebhookCreate, request: Request, db: DbSession, settings: AppSettings, user: CurrentUser):
+    return await chat_integration_service.create_webhook(db, settings, user, body, _ip(request))
+
+
+@router.patch("/chat-integrations/{webhook_id}", response_model=ChatWebhookRead)
+async def update_chat_integration(webhook_id: uuid.UUID, body: ChatWebhookUpdate, request: Request,
+                                  db: DbSession, settings: AppSettings, user: CurrentUser):
+    return await chat_integration_service.update_webhook(db, settings, user, webhook_id, body, _ip(request))
+
+
+@router.delete("/chat-integrations/{webhook_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_chat_integration(webhook_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
+    await chat_integration_service.delete_webhook(db, user, webhook_id, _ip(request))
+
+
+@router.post("/chat-integrations/{webhook_id}/test", response_model=ChatWebhookTestResult)
+async def test_chat_integration(webhook_id: uuid.UUID, request: Request, db: DbSession, settings: AppSettings, user: CurrentUser):
+    return await chat_integration_service.test_webhook(db, settings, user, webhook_id, _ip(request))
+
+
+@router.get("/chat-integrations/deliveries", response_model=list[ChatWebhookDeliveryRead])
+async def chat_integration_deliveries(db: DbSession, limit: Annotated[int, Query(ge=1, le=250)] = 100):
+    """Most recent external chat-message delivery attempts; does not expose webhook URLs or message bodies."""
+    return await chat_integration_service.list_deliveries(db, limit=limit)
+
+
+@router.get("/calendar-integrations", response_model=list[CalendarConnectionRead])
+async def calendar_integrations(db: DbSession):
+    """List calendar accounts connected by administrators. Secrets are never returned."""
+    return await calendar_service.list_connections(db)
+
+
+@router.post("/calendar-integrations/{provider}/connect", response_model=CalendarConnectResponse)
+async def connect_calendar(provider: str, settings: AppSettings, user: CurrentUser):
+    """Start a separate Google Calendar or Microsoft Graph delegated OAuth grant."""
+    return calendar_service.start_connection(settings, user, provider)
+
+
+@router.delete("/calendar-integrations/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def disconnect_calendar(connection_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
+    await calendar_service.disconnect(db, user, connection_id, _ip(request))

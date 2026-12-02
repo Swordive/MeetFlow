@@ -100,6 +100,23 @@ class MockLLMClient:
 
     def complete(self, messages: list[Message]) -> str:
         user_content = next((m["content"] for m in messages if m["role"] == "user"), "")
+        if "mom_revision_request" in user_content:
+            log.warning("MOCK LLM in use: AI-assisted MoM revision is unavailable in mock mode.")
+            try:
+                payload = json.loads(user_content)
+                editable = payload.get("editable_narrative_fields", {})
+            except (json.JSONDecodeError, AttributeError):
+                editable = {}
+            return json.dumps({
+                "summary": editable.get("summary") or "Not specified",
+                "topics": editable.get("topics", []),
+                "discussion_points": editable.get("discussion_points", []),
+                "change_summary": "No revision was generated in mock LLM mode.",
+                "changes": [],
+                "unresolved_review_points": [
+                    "Mock LLM mode cannot create evidence-grounded revisions. Configure a real LLM provider to use this feature."
+                ],
+            }, ensure_ascii=False)
         if "verification_items" in user_content:
             log.warning("MOCK LLM in use: returning canned verification results for demo/test use.")
             try:

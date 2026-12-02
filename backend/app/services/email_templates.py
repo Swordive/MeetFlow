@@ -35,6 +35,20 @@ class ReminderEmail:
     status: str = ""
 
 
+@dataclass
+class TaskEscalationEmail:
+    recipient_name: str
+    recipient_role: str
+    assignee_name: str
+    task_title: str
+    deadline_text: str
+    task_status: str
+    escalation_label: str
+    escalation_reason: str
+    dashboard_url: str
+    priority: str = "NORMAL"
+
+
 def _first_name(full_name: str) -> str:
     return (full_name or "").strip().split(" ")[0] or "there"
 
@@ -96,4 +110,26 @@ def build_reminder_email(d: ReminderEmail) -> tuple[str, str, str]:
     if d.status:
         rows.append(("Status", d.status))
     text = [intro, ""] + [f"{k}: {v}" for k, v in rows] + ["", f"Task dashboard: {d.dashboard_url}"]
+    return subject, "\n".join(text), _wrap(subject, rows, intro, d.dashboard_url)
+
+
+def build_task_escalation_email(d: TaskEscalationEmail) -> tuple[str, str, str]:
+    """Build a manager/administrator escalation message from validated task fields."""
+    subject = f"Task escalation: {d.task_title}"
+    intro = (
+        f"Hello {_first_name(d.recipient_name)}, MeetFlow is escalating a task assigned to "
+        f"{d.assignee_name}. {d.escalation_reason}"
+    )
+    rows = [
+        ("Task", d.task_title),
+        ("Assigned to", d.assignee_name),
+        ("Deadline", d.deadline_text),
+        ("Current status", d.task_status),
+        ("Priority", d.priority),
+        ("Escalation", d.escalation_label),
+        ("Recipient role", d.recipient_role.replace("_", " ").title()),
+    ]
+    text = [intro, "", *[f"{key}: {value}" for key, value in rows], "",
+            f"Review this task in MeetFlow: {d.dashboard_url}", "",
+            "This is an automated escalation. Completing or cancelling the task stops later stages; changing its assignment or deadline recalculates the applicable escalation cycle."]
     return subject, "\n".join(text), _wrap(subject, rows, intro, d.dashboard_url)

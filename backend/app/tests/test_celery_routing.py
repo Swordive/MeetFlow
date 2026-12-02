@@ -3,7 +3,7 @@ import pathlib
 import re
 
 from app.workers import celery_app as celery_module  # noqa: F401
-from app.workers import email_tasks, meeting_tasks, reminder_tasks, room_tasks, voice_tasks  # noqa: F401  (registers the tasks)
+from app.workers import email_tasks, meeting_tasks, reminder_tasks, task_escalation_tasks, room_tasks, voice_tasks  # noqa: F401  (registers the tasks)
 from app.workers.celery_app import celery_app
 
 COMPOSE = pathlib.Path(__file__).resolve().parents[2] / "docker-compose.yml"
@@ -29,3 +29,4 @@ def test_pipeline_and_email_jobs_use_their_own_queues():
     router = celery_app.amqp.router
     assert router.route({}, "meeting.run_pipeline")["queue"].name == "pipeline"
     assert router.route({}, "email.dispatch_task")["queue"].name == "email"
+    assert router.route({}, "escalation.scan")["queue"].name == "email"
