@@ -7,6 +7,9 @@ const NAV = [
   { to: "/", label: "Dashboard", end: true },
   { to: "/meetings", label: "Meetings" },
   { to: "/tasks", label: "Tasks" },
+  { to: "/search", label: "Search" },
+  { to: "/attention", label: "Attention" },
+  { to: "/analytics", label: "Analytics", managersOnly: true },
   { to: "/notifications", label: "Notifications" },
   { to: "/settings", label: "Settings" },
 ];
@@ -20,7 +23,7 @@ export default function AppShell() {
         <div>
           <header className="topbar">
             <nav className="tabs" aria-label="Main">
-              {NAV.map((n) => (
+              {NAV.filter((n) => !n.managersOnly || user?.role !== "EMPLOYEE").map((n) => (
                 <NavLink key={n.to} to={n.to} end={n.end} className="tab">{n.label}</NavLink>
               ))}
             </nav>

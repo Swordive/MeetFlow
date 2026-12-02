@@ -1,0 +1,17 @@
+/* Styles for the Stage 7 + 8 screens: rooms, search, attention, analytics. */
+.live { display: grid; gap: var(--sp-4); }
+.live__bar { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
+.live__buttons { display: inline-flex; gap: var(--sp-2); flex-wrap: wrap; }
+.live__stage { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--sp-3); min-height: 120px; border: 1px solid var(--line); padding: var(--sp-3); }
+.live__stage video { width: 100%; background: #000; }
+.live__caption { padding: var(--sp-3); border-left: 2px solid var(--accent); color: var(--text); }
+.chat { max-height: 260px; overflow-y: auto; border: 1px solid var(--line); padding: var(--sp-3); display: grid; gap: var(--sp-2); }
+.chat p { margin: 0; overflow-wrap: anywhere; }
+.chat__form { display: flex; gap: var(--sp-3); margin-top: var(--sp-3); }
+.chat__form input, select { flex: 1; font: inherit; padding: 12px 14px; border: 1px solid var(--line); background: transparent; color: inherit; border-radius: var(--radius); }
+select { flex: 0 0 auto; }
+select option { background: var(--panel); color: var(--text); }
+.severity { font-size: var(--fs-11); letter-spacing: 0.08em; text-transform: uppercase; padding: 2px 8px; border: 1px solid var(--line); }
+.severity--3 { color: var(--danger); border-color: var(--danger); }
+.severity--2 { color: var(--accent); border-color: var(--accent); }
+.mono { font-family: var(--font-mono); overflow-wrap: anywhere; }
