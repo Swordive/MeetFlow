@@ -65,12 +65,16 @@ def test_token_encryption_roundtrip_and_failures():
 def test_settings_validation():
     ok = SettingsUpdate(reminder_schedule_hours=[24, -48, 0, -24], high_confidence_threshold=0.9, medium_confidence_threshold=0.5,
                         mom_template="acme_2026", mom_formats=["PDF", "PDF", "HTML"], timezone="Asia/Kolkata",
-                        company_vocabulary=[" FPGA ", "fpga", "PCB"])
+                        company_vocabulary=[" FPGA ", "fpga", "PCB"], task_escalation_enabled=True,
+                        unacknowledged_escalation_hours=36, overdue_escalation_hours=[168, 72], task_escalation_max_attempts=4)
     assert ok.reminder_schedule_hours == [-48, -24, 0, 24] and ok.mom_formats == ["PDF", "HTML"]
+    assert ok.overdue_escalation_hours == [72, 168]
     assert ok.company_vocabulary == ["FPGA", "PCB"]
     for bad in (dict(timezone="Mars/Olympus"), dict(mom_template="../../etc/passwd"), dict(mom_formats=[]),
                 dict(reminder_schedule_hours=[-24, -24]), dict(reminder_schedule_hours=[99999]),
                 dict(high_confidence_threshold=0.5, medium_confidence_threshold=0.7), dict(high_confidence_threshold=1.5),
-                dict(company_vocabulary=["x" * 61]), dict(company_vocabulary=["a"] * 101)):
+                dict(company_vocabulary=["x" * 61]), dict(company_vocabulary=["a"] * 101),
+                dict(unacknowledged_escalation_hours=0), dict(overdue_escalation_hours=[72, 72]),
+                dict(overdue_escalation_hours=[1]), dict(task_escalation_max_attempts=11)):
         with pytest.raises(ValidationError):
             SettingsUpdate(**bad)

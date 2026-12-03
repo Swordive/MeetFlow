@@ -69,6 +69,12 @@ class MockTranscriber:
         log.warning("MOCK transcription in use: the output is a canned script, not your audio.")
         return [RawSegment(s, e, t, 0.95, "en") for s, e, t in self.SCRIPT]
 
+    def transcribe_track(self, index: int, count: int) -> list[RawSegment]:
+        """Development only: with several tracks, track k gets every count-th line of the canned script so the
+        merged transcript looks like several people talking."""
+        log.warning("MOCK transcription in use for track %d of %d: the output is part of a canned script.", index + 1, count)
+        return [RawSegment(s, e, t, 0.95, "en") for i, (s, e, t) in enumerate(self.SCRIPT) if i % max(count, 1) == index]
+
 
 class FasterWhisperTranscriber:
     """Local Whisper via faster-whisper. Needs the ML image (INSTALL_ML=true)."""
@@ -88,9 +94,22 @@ class FasterWhisperTranscriber:
                     "faster-whisper is not installed. Rebuild with INSTALL_ML=true (see README)."
                 ) from None
             s = self.settings
-            FasterWhisperTranscriber._model = WhisperModel(
-                s.whisper_model, device=s.whisper_device, compute_type=s.whisper_compute_type
-            )
+            if s.whisper_device == "cuda":
+                from app.integrations.cuda_libs import preload_cuda_libs
+
+                preload_cuda_libs()
+            try:
+                FasterWhisperTranscriber._model = WhisperModel(
+                    s.whisper_model, device=s.whisper_device, compute_type=s.whisper_compute_type
+                )
+            except Exception as exc:
+                if s.whisper_device != "cuda":
+                    raise
+                raise RuntimeError(
+                    f"Could not start Whisper on the GPU ({exc}). Check that `docker compose exec worker nvidia-smi` shows the GPU, "
+                    "that the worker was started with the GPU override, and try WHISPER_COMPUTE_TYPE=int8_float16 or a smaller "
+                    "WHISPER_MODEL; WHISPER_DEVICE=cpu always works."
+                ) from exc
         return FasterWhisperTranscriber._model
 
     def transcribe(self, wav_path: Path, language: str | None, initial_prompt: str | None = None) -> list[RawSegment]:

@@ -10,17 +10,23 @@ export function AuthProvider({ children }) {
   // On first load, restore the session if we have tokens.
   useEffect(() => {
     if (!tokens.get()) return;
-    api("/auth/me")
-      .then(setUser)
-      .catch(() => tokens.clear())
-      .finally(() => setBooting(false));
+    api("/auth/me").then(setUser).catch(() => tokens.clear()).finally(() => setBooting(false));
   }, []);
 
-  const login = useCallback(async (email, password) => {
-    const pair = await api("/auth/login", { method: "POST", body: { email, password }, auth: false });
+  // Save a token pair (from login, email approval or Google/Microsoft sign-in) and load the user.
+  const finishLogin = useCallback(async (pair) => {
     tokens.set(pair);
     setUser(await api("/auth/me"));
   }, []);
+
+  // Returns null when logged in. Returns { login_id, message } when the backend wants
+  // the person to approve the login from an email first (LOGIN_EMAIL_APPROVAL=true).
+  const login = useCallback(async (email, password) => {
+    const data = await api("/auth/login", { method: "POST", body: { email, password }, auth: false });
+    if (!data.access_token) return data;
+    await finishLogin(data);
+    return null;
+  }, [finishLogin]);
 
   const logout = useCallback(async () => {
     const t = tokens.get();
@@ -31,7 +37,7 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, booting, login, logout }), [user, booting, login, logout]);
+  const value = useMemo(() => ({ user, booting, login, logout, finishLogin }), [user, booting, login, logout, finishLogin]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

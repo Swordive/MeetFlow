@@ -11,6 +11,10 @@ import Settings from "./pages/Settings";
 import Room from "./pages/Room";
 import GuestJoin from "./pages/GuestJoin";
 import Acknowledge from "./pages/Acknowledge";
+import Register from "./pages/Register";
+import VerifyEmail from "./pages/VerifyEmail";
+import ForgotPassword from "./pages/ForgotPassword";
+import OAuthCallback from "./pages/OAuthCallback";
 import Attention from "./pages/Attention";
 import Analytics from "./pages/Analytics";
 import SearchAsk from "./pages/SearchAsk";
@@ -29,6 +33,11 @@ export default function App() {
     <Routes>
       {/* Public pages: no account needed */}
       <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ForgotPassword />} />
+      <Route path="/auth/callback" element={<OAuthCallback />} />
       <Route path="/join" element={<GuestJoin />} />
       <Route path="/acknowledge" element={<Acknowledge />} />
 

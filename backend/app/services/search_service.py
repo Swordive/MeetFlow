@@ -21,12 +21,13 @@ from app.services.errors import ServiceError
 from app.services.nl_query_logic import Interpretation, expand, interpret
 from app.services.org_settings_service import get_org_config
 from app.services.search_logic import clean_query, make_snippet
+from app.utils.pii_redaction import effective_transcript_text
 
 TERMINAL = [TaskStatus.COMPLETED, TaskStatus.CANCELLED]
 
 
 def _text_of(seg: TranscriptSegment) -> str:
-    return seg.corrected_text if seg.corrected_text is not None else seg.original_text
+    return effective_transcript_text(seg)
 
 
 # ---------- plain search ----------
@@ -47,7 +48,7 @@ async def global_search(db: AsyncSession, user: User, q: str, per_type: int, typ
 
     if "transcript" in types:
         T = TranscriptSegment
-        text = func.coalesce(T.corrected_text, T.original_text)
+        text = func.coalesce(T.redacted_text, T.corrected_text, T.original_text)
         stmt = (select(T, Meeting.title, Meeting.scheduled_start).join(Meeting, Meeting.id == T.meeting_id)
                 .where(Meeting.deleted_at.is_(None), mv, text.icontains(q, autoescape=True))
                 .order_by(Meeting.scheduled_start.desc().nulls_last(), T.segment_index).limit(per_type))

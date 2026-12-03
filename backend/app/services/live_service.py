@@ -15,6 +15,7 @@ from app.schemas.meeting import ProcessRequest
 from app.services import meeting_service
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
+from app.services.processing_guard import ensure_processing_allowed
 from app.services.pipeline_service import IN_PROGRESS
 from app.utils.security import decode_access_token
 from app.utils.storage import get_storage
@@ -42,6 +43,7 @@ async def authenticate(db: AsyncSession, settings: Settings, token: str) -> User
 
 async def _guard_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID) -> Meeting:
     meeting = await meeting_service.get_managed_meeting(db, user, meeting_id)
+    ensure_processing_allowed(meeting, "recording")
     if not meeting.recording_consent_confirmed:
         raise ServiceError(409, "Confirm recording consent before recording.")
     if meeting.status in IN_PROGRESS:
@@ -79,7 +81,7 @@ async def resume_session(db: AsyncSession, user: User, meeting_id: uuid.UUID, se
         raise ServiceError(403, "This live session belongs to someone else.")
     # Trust the file on disk over the counters: a crash may have lost the last counter update.
     storage = get_storage()
-    session.bytes_received = storage.size(session.storage_key) if storage.exists(session.storage_key) else 0
+    session.bytes_received = await asyncio.to_thread(storage.size, session.storage_key) if storage.exists(session.storage_key) else 0
     await db.commit()
     return session
 
@@ -115,6 +117,7 @@ async def finish_session(
     try:
         validate_audio_upload(f"live.{ext}", storage.read_head(session.storage_key), settings.allowed_audio_extension_set)
         sha = await asyncio.to_thread(storage.sha256_of, session.storage_key)
+        await asyncio.to_thread(storage.finalize, session.storage_key)
         audio = await meeting_service.register_audio(  # deletes the file itself if it rejects the recording
             db, user, meeting, session.storage_key, f"live-{session.id.hex[:8]}.{ext}", session.mime_type,
             storage.size(session.storage_key), sha, ip)

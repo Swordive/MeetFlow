@@ -1,0 +1,113 @@
+{
+  "generated_at": "2026-12-02T10:37:38.018393+00:00",
+  "llm_provider": "openai",
+  "llm_model": "gemini-3.1-flash-lite",
+  "meeting_id": "4df88edf-c72a-4599-a4dd-f281a7d08bd1",
+  "meeting_title": "Homingo Hardware Sprint Review (demo)",
+  "processing_seconds": 15.2,
+  "counts": {
+    "decisions": 7,
+    "tasks": 2,
+    "needs_clarification": 1
+  },
+  "minutes_formats": [
+    "DOCX",
+    "HTML",
+    "PDF"
+  ],
+  "tasks": [
+    {
+      "title": "Fix OTA update crash",
+      "status": "NEEDS_CLARIFICATION",
+      "assignee_name": "Priya Nair",
+      "assignee_name_raw": "Priya Nair",
+      "deadline_date": null,
+      "deadline_raw": "before the end of next week",
+      "priority": "NORMAL",
+      "confidence_band": "MEDIUM",
+      "ai_verification_status": "VERIFIED"
+    },
+    {
+      "title": "Send revised PCB order to supplier",
+      "status": "ASSIGNED",
+      "assignee_name": "Rahul Verma",
+      "assignee_name_raw": "Rahul Verma",
+      "deadline_date": "2026-12-03",
+      "deadline_raw": "by tomorrow",
+      "priority": "NORMAL",
+      "confidence_band": "HIGH",
+      "ai_verification_status": "VERIFIED"
+    }
+  ],
+  "decisions": [
+    {
+      "kind": "CONFIRMED",
+      "text": "The team will proceed with the matte finish for the first batch.",
+      "verification_status": "VERIFIED"
+    },
+    {
+      "kind": "SUGGESTION",
+      "text": "Someone should check the packaging samples when they arrive.",
+      "verification_status": "VERIFIED"
+    },
+    {
+      "kind": "PROPOSED",
+      "text": "Switching to a cheaper battery supplier.",
+      "verification_status": "VERIFIED"
+    },
+    {
+      "kind": "DISAGREEMENT",
+      "text": "Vikram Shah proposed shipping the first batch on the thirtieth, while Priya Nair disagreed, stating QA needs more time.",
+      "verification_status": "VERIFIED"
+    },
+    {
+      "kind": "UNRESOLVED",
+      "text": "The shipping date for the first batch is left undecided until the next sprint.",
+      "verification_status": "VERIFIED"
+    },
+    {
+      "kind": "UNRESOLVED",
+      "text": "Who is responsible for checking the certification timeline?",
+      "verification_status": "VERIFIED"
+    },
+    {
+      "kind": "UNRESOLVED",
+      "text": "Possible action without a confirmed owner: Check packaging samples",
+      "verification_status": "NEEDS_REVIEW"
+    }
+  ],
+  "expectations": [
+    {
+      "expectation": "Rahul Verma is assigned the PCB order",
+      "passed": true
+    },
+    {
+      "expectation": "Priya Nair is identified as owner of the OTA crash fix",
+      "passed": true
+    },
+    {
+      "expectation": "Packaging samples (nobody took it) is not auto-assigned",
+      "passed": true
+    },
+    {
+      "expectation": "The ambiguous 'Rahul' was never guessed (no task for Rahul Mehta)",
+      "passed": true
+    },
+    {
+      "expectation": "Matte finish is recorded as a confirmed decision",
+      "passed": true
+    },
+    {
+      "expectation": "Battery supplier is NOT a confirmed decision",
+      "passed": true
+    },
+    {
+      "expectation": "Shipping date is NOT a confirmed decision (disagreement)",
+      "passed": true
+    },
+    {
+      "expectation": "Battery supplier / certification question is not turned into an assigned task",
+      "passed": true
+    }
+  ]
+}

@@ -1,9 +1,10 @@
 import datetime as dt
 import uuid
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 from app.models.enums import MeetingSource, ProcessingStatus
+from app.utils.pii_redaction import redact_pii
 
 
 class MeetingCreate(BaseModel):
@@ -17,6 +18,8 @@ class MeetingCreate(BaseModel):
     participant_employee_ids: list[uuid.UUID] = Field(default_factory=list, max_length=500)
     guest_names: list[str] = Field(default_factory=list, max_length=100)
     recording_consent_confirmed: bool = False
+    do_not_process: bool = Field(default=False, description="Privacy switch: nothing is uploaded, recorded or processed for this meeting")
+    do_not_process_reason: str | None = Field(default=None, max_length=500)
 
 
 class MeetingRead(BaseModel):
@@ -33,10 +36,16 @@ class MeetingRead(BaseModel):
     project_id: uuid.UUID | None
     department_id: uuid.UUID | None
     recording_consent_confirmed: bool
+    do_not_process: bool = False
+    do_not_process_reason: str | None = None
     status: ProcessingStatus
     failed_stage: ProcessingStatus | None
     failure_reason: str | None
     created_at: dt.datetime
+
+    @field_serializer("title", "description", "do_not_process_reason", "failure_reason")
+    def _redact_meeting_text(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class ParticipantRead(BaseModel):
@@ -46,6 +55,10 @@ class ParticipantRead(BaseModel):
     employee_id: uuid.UUID | None
     display_name: str | None
     attended: bool | None
+
+    @field_serializer("display_name")
+    def _redact_display_name(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
 
 
 class MeetingDetail(MeetingRead):
@@ -84,6 +97,10 @@ class MeetingStatusRead(BaseModel):
     processing_started_at: dt.datetime | None
     processing_completed_at: dt.datetime | None
 
+    @field_serializer("failure_reason")
+    def _redact_status_failure(self, value: str | None) -> str | None:
+        return redact_pii(value).text if value is not None else None
+
 
 class ProcessRequest(BaseModel):
     from_stage: ProcessingStatus | None = Field(
@@ -91,6 +108,8 @@ class ProcessRequest(BaseModel):
     )
     force: bool = Field(default=False, description="Redo the stage even if its output already exists")
     num_speakers: int | None = Field(default=None, ge=1, le=20, description="Hint for diarization if known")
+    allow_unresolved_tracks: bool = Field(
+        default=False, description="Process per-person tracks even when some are not tied to an employee (they appear as unidentified speakers)")
 
 
 class ProcessAccepted(BaseModel):

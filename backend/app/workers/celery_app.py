@@ -9,7 +9,7 @@ celery_app = Celery(
     "meeting_intelligence",
     broker=settings.broker_url,
     backend=settings.result_backend,
-    include=["app.workers.meeting_tasks", "app.workers.email_tasks", "app.workers.reminder_tasks"],
+    include=["app.workers.meeting_tasks", "app.workers.email_tasks", "app.workers.reminder_tasks", "app.workers.daily_digest_tasks", "app.workers.task_escalation_tasks", "app.workers.chat_integration_tasks", "app.workers.task_export_tasks", "app.workers.room_tasks", "app.workers.voice_tasks"],
 )
 
 celery_app.conf.update(
@@ -24,11 +24,16 @@ celery_app.conf.update(
     task_time_limit=60 * 60,
     task_soft_time_limit=55 * 60,
     task_default_queue="default",
-    task_routes={"meeting.*": {"queue": "pipeline"}, "email.*": {"queue": "email"}},  # long jobs and mail get their own queues
+    task_routes={"meeting.*": {"queue": "pipeline"}, "voice.*": {"queue": "pipeline"}, "email.*": {"queue": "email"}, "digest.*": {"queue": "email"}, "escalation.*": {"queue": "email"}, "integration.*": {"queue": "email"}, "export.*": {"queue": "email"}},  # long jobs and mail get their own queues
     beat_schedule={
         "abandon-stale-live-sessions": {"task": "live.cleanup_stale", "schedule": crontab(minute=15)},
         "send-pending-assignments": {"task": "email.dispatch_pending", "schedule": 120.0, "options": {"queue": "email"}},
         "scan-deadline-reminders": {"task": "reminder.scan", "schedule": 300.0},
+        "send-daily-digests": {"task": "digest.send_daily", "schedule": 900.0, "options": {"queue": "email"}},
+        "escalate-stale-tasks": {"task": "escalation.scan", "schedule": 900.0, "options": {"queue": "email"}},
+        "deliver-chat-integration-outbox": {"task": "integration.deliver_pending", "schedule": 30.0, "options": {"queue": "email"}},
+        "dispatch-task-exports": {"task": "export.dispatch_pending", "schedule": 30.0, "options": {"queue": "email"}},
+        "end-forgotten-rooms": {"task": "room.end_stale", "schedule": 600.0},
     },
 )
 

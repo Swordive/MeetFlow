@@ -3,6 +3,7 @@
 Run inside the api container (safe to repeat; existing demo records are left alone):
     docker compose exec api python scripts/seed_demo.py
     docker compose exec api python scripts/seed_demo.py --password "Demo-Pass-2026"
+    docker compose exec api python scripts/seed_demo.py --password "Demo-Pass-2026" --reset-passwords   (also fixes existing demo logins)
 
 It creates: 3 departments, 6 employees (two are called Rahul on purpose), a manager login and two employee
 logins, one project, and one meeting with a ready transcript (speakers already mapped). The meeting is left at
@@ -47,7 +48,7 @@ def silent_wav(seconds: float, tag: bytes) -> bytes:
     return buf.getvalue()
 
 
-async def main(password: str | None) -> None:
+async def main(password: str | None, reset_passwords: bool = False, fresh: bool = False) -> None:
     settings = get_settings()
     if settings.is_production:
         sys.exit("Refusing to seed demo data in production.")
@@ -88,6 +89,7 @@ async def main(password: str | None) -> None:
         users: dict[str, User] = {}
         created_users = []
         fixed_users: list[str] = []
+        reset_users: list[str] = []
         for e in demo.EMPLOYEES:
             key, email, role = e[0], e[3], e[7]
             if not role:
@@ -101,6 +103,11 @@ async def main(password: str | None) -> None:
                            is_verified=True, employee_id=emps[key].id)
                 db.add(row)
                 created_users.append((email, role))
+            elif reset_passwords and row.email.endswith("@demo.example.com"):
+                # Only the demo accounts (never a real address). Makes the demo login work whatever password they were created with.
+                row.hashed_password = hash_password(password)
+                row.is_active, row.is_verified = True, True
+                reset_users.append(email)
             users[key] = row
         await db.flush()
 
@@ -112,6 +119,11 @@ async def main(password: str | None) -> None:
             db.add_all([ProjectMember(project_id=project.id, employee_id=emps[k].id) for k in demo.PROJECT["members"]])
 
         existing = (await db.execute(select(Meeting).where(Meeting.title == demo.MEETING_TITLE, Meeting.deleted_at.is_(None)))).scalar_one_or_none()
+        if existing is not None and fresh:
+            # Retire the old demo meeting (its tasks may have been completed in earlier runs) and build a clean one dated today.
+            existing.deleted_at = dt.datetime.now(dt.UTC)
+            await db.flush()
+            existing = None
         if existing is not None:
             await db.commit()
             print(f"Demo meeting already exists: {existing.id}")
@@ -154,6 +166,8 @@ async def main(password: str | None) -> None:
             print(f"  {role:<9} {email}")
     else:
         print("Logins already existed; passwords unchanged.")
+    if reset_users:
+        print(f"Passwords reset to the one given for: {', '.join(reset_users)}")
     if fixed_users:
         print("Addresses corrected on existing logins (same passwords as before): " + ", ".join(fixed_users))
     print(f"\nNext: log in as anita.rao@demo.example.com, then POST /api/v1/meetings/{meeting.id}/process with body\n"
@@ -163,4 +177,11 @@ async def main(password: str | None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--password", help="Password for the demo logins (default: generated and printed once)")
-    asyncio.run(main(parser.parse_args().password))
+    parser.add_argument("--reset-passwords", action="store_true",
+                        help="Also set this password on demo logins that already exist (needs --password; @demo.example.com accounts only)")
+    parser.add_argument("--fresh", action="store_true",
+                        help="Replace the demo meeting with a new one dated now, so earlier runs' tasks and dates do not carry over")
+    args = parser.parse_args()
+    if args.reset_passwords and not args.password:
+        sys.exit("--reset-passwords needs --password.")
+    asyncio.run(main(args.password, args.reset_passwords, args.fresh))

@@ -13,6 +13,7 @@ from app.services import meeting_service
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
 from app.services.pipeline_service import IN_PROGRESS
+from app.utils.pii_redaction import REDACTION_VERSION, effective_transcript_text, redact_pii
 
 CORRECTED, REVERTED = "transcript.segment_corrected", "transcript.segment_reverted"
 
@@ -49,9 +50,15 @@ async def correct_segment(db: AsyncSession, user: User, meeting_id: uuid.UUID, s
         return await _result(db, meeting, seg, "No change: the text is already like this.")
     previous = seg.corrected_text
     seg.corrected_text = None if new == seg.original_text else new
+    effective = seg.corrected_text if seg.corrected_text is not None else seg.original_text
+    redaction = redact_pii(effective)
+    seg.redacted_text = redaction.text
+    seg.pii_findings = redaction.findings
+    seg.redaction_version = REDACTION_VERSION
     await audit(db, CORRECTED, actor_id=user.id, entity_type="transcript_segment", entity_id=seg.id, ip=ip,
-                details={"meeting_id": str(meeting.id), "segment_index": seg.segment_index, "previous": previous, "new": seg.corrected_text,
-                         "note": body.note})
+                details={"meeting_id": str(meeting.id), "segment_index": seg.segment_index,
+                         "previous": redact_pii(previous).text if previous else None,
+                         "new": redaction.text, "note": redact_pii(body.note).text if body.note else None})
     await db.commit()
     return await _result(db, meeting, seg, "Correction saved. The original recognised text is kept.")
 
@@ -65,8 +72,13 @@ async def revert_segment(db: AsyncSession, user: User, meeting_id: uuid.UUID, se
         return await _result(db, meeting, seg, "Nothing to revert: this segment has no correction.")
     previous = seg.corrected_text
     seg.corrected_text = None
+    redaction = redact_pii(seg.original_text)
+    seg.redacted_text = redaction.text
+    seg.pii_findings = redaction.findings
+    seg.redaction_version = REDACTION_VERSION
     await audit(db, REVERTED, actor_id=user.id, entity_type="transcript_segment", entity_id=seg.id, ip=ip,
-                details={"meeting_id": str(meeting.id), "segment_index": seg.segment_index, "previous": previous, "new": None})
+                details={"meeting_id": str(meeting.id), "segment_index": seg.segment_index,
+                         "previous": redact_pii(previous).text if previous else None, "new": redaction.text})
     await db.commit()
     return await _result(db, meeting, seg, "Correction removed. The original recognised text is shown again.")
 
@@ -76,5 +88,9 @@ async def segment_history(db: AsyncSession, user: User, meeting_id: uuid.UUID, s
     seg = await _segment(db, meeting, segment_id)
     rows = (await db.execute(select(AuditLog).where(AuditLog.entity_type == "transcript_segment", AuditLog.entity_id == seg.id,
                                                     AuditLog.action.in_([CORRECTED, REVERTED])).order_by(AuditLog.created_at.desc()))).scalars().all()
-    return [SegmentCorrectionHistoryItem(at=r.created_at, by_user_id=r.actor_user_id, previous_text=(r.details or {}).get("previous"),
-                                         new_text=(r.details or {}).get("new"), note=(r.details or {}).get("note")) for r in rows]
+    return [SegmentCorrectionHistoryItem(
+        at=r.created_at, by_user_id=r.actor_user_id,
+        previous_text=redact_pii((r.details or {}).get("previous")).text if (r.details or {}).get("previous") else None,
+        new_text=redact_pii((r.details or {}).get("new")).text if (r.details or {}).get("new") else None,
+        note=redact_pii((r.details or {}).get("note")).text if (r.details or {}).get("note") else None,
+    ) for r in rows]

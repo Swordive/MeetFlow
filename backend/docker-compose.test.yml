@@ -1,0 +1,40 @@
+# Database-backed tests (Stage 9). Throwaway PostgreSQL and Redis, separate from your development data:
+#   docker compose -f docker-compose.test.yml run --rm --build tests
+#   docker compose -f docker-compose.test.yml down -v        (when you are done)
+# Extra pytest arguments go after the service name, for example:  ... run --rm tests pytest -x -k delivery
+# Giving -f explicitly means the COMPOSE_FILE line in .env is ignored for this command.
+services:
+  db-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: meeting
+      POSTGRES_PASSWORD: meeting
+      POSTGRES_DB: meeting_test        # the name must end in _test: the tests refuse to run against anything else
+    tmpfs:
+      - /var/lib/postgresql/data       # nothing is kept between runs
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meeting -d meeting_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis-test:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  tests:
+    build:
+      context: .
+    environment:
+      TEST_DATABASE_URL: postgresql+asyncpg://meeting:meeting@db-test:5432/meeting_test
+      TEST_REDIS_URL: redis://redis-test:6379/15
+    command: ["python", "-m", "pytest", "-q"]
+    depends_on:
+      db-test:
+        condition: service_healthy
+      redis-test:
+        condition: service_healthy

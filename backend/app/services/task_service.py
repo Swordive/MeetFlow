@@ -6,11 +6,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.dependencies import ROLE_RANK
-from app.models import Employee, Meeting, Project, ReminderLog, Task, TaskAssignment, TaskUpdate, User
+from app.models import Employee, Meeting, Project, ReminderLog, Task, TaskAssignment, TaskEscalationLog, TaskUpdate, User
 from app.models.enums import ConfidenceBand, EmployeeStatus, NotificationType, Role, TaskPriority, TaskStatus, TaskUpdateType
 from app.schemas.outputs import TaskRead
 from app.schemas.task import (
-    AssignmentHistoryRead, ProgressNote, Reassign, Resolve, StatusChange, TaskCreate, TaskEdit, TaskHistory, TaskUpdateRead,
+    AssignmentHistoryRead, ProgressNote, Reassign, Resolve, StatusChange, TaskCreate, TaskEdit, TaskEscalationRead, TaskHistory, TaskUpdateRead,
 )
 from app.services import meeting_service
 from app.services.assignment_service import user_id_for_employee
@@ -152,10 +152,15 @@ async def history(db: AsyncSession, user: User, task_id: uuid.UUID) -> TaskHisto
     rows = (await db.execute(
         select(TaskAssignment, Employee.full_name).outerjoin(Employee, Employee.id == TaskAssignment.employee_id)
         .where(TaskAssignment.task_id == task_id).order_by(TaskAssignment.assigned_at))).all()
+    escalations = (await db.execute(
+        select(TaskEscalationLog).where(TaskEscalationLog.task_id == task_id).order_by(TaskEscalationLog.created_at)
+    )).scalars().all()
     return TaskHistory(
         updates=[TaskUpdateRead.model_validate(u) for u in updates],
         assignments=[AssignmentHistoryRead(employee_id=a.employee_id, employee_name=n, is_current=a.is_current,
-                                           assigned_at=a.assigned_at, unassigned_at=a.unassigned_at, reason=a.reason) for a, n in rows])
+                                           assigned_at=a.assigned_at, unassigned_at=a.unassigned_at, reason=a.reason) for a, n in rows],
+        escalations=[TaskEscalationRead.model_validate(item) for item in escalations],
+    )
 
 
 async def _reload(db: AsyncSession, user: User, task_id: uuid.UUID) -> TaskRead:

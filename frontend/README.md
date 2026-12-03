@@ -53,3 +53,13 @@ Run `npm install` again: `livekit-client` was added for the meeting room.
 | Analytics (managers and admins) | `/analytics` | `/dashboard/analytics` |
 
 Still without a screen: transcript editing and speaker naming, minutes download, employees/departments/projects/users admin, audit log, register/verify-email/reset-password pages, task detail page, breakout rooms.
+
+## Added in the second round
+
+| Screen | Route | Backend |
+|---|---|---|
+| Sign in with e-mail approval, Google and Microsoft buttons | `/login` | `/auth/login`, `/auth/login/claim`, `/auth/oauth/*` |
+| Create account, verify with 6-digit code | `/register`, `/verify-email` | `/auth/register`, `/auth/verify-email` |
+| Forgot / reset password (code by e-mail) | `/forgot-password` | `/auth/forgot-password`, `/auth/reset-password` |
+| Google/Microsoft return page | `/auth/callback` | `/auth/oauth/exchange` |
+| Meeting page tabs: Minutes (PDF/DOCX/HTML download), Transcript (edit, undo), Decisions, Tasks, Speakers | `/meetings/:id` | `/meetings/{id}/mom`, `/transcript`, `/decisions`, `/tasks`, `/speakers` |

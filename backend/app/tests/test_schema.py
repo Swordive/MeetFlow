@@ -11,7 +11,7 @@ REQUIRED_TABLES = {
     "meeting_participants", "audio_files", "transcript_segments", "speaker_profiles",
     "meeting_decisions", "meeting_topics", "tasks", "task_assignments", "task_updates",
     "task_evidence", "notifications", "email_logs", "reminder_logs", "audit_logs",
-    "oauth_connections", "analysis_feedback",
+    "oauth_connections", "analysis_feedback", "meeting_mom_approvals",
 }
 
 
@@ -38,7 +38,7 @@ def test_tasks_trace_to_meeting_and_evidence():
 
 def test_transcript_keeps_original_and_corrected_text_separate():
     seg = Base.metadata.tables["transcript_segments"]
-    assert "original_text" in seg.c and "corrected_text" in seg.c
+    assert {"original_text", "corrected_text", "redacted_text", "pii_findings", "redaction_version"} <= set(seg.c.keys())
 
 
 def test_duplicate_protection_constraints_present():

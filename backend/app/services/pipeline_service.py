@@ -8,6 +8,8 @@ and never while a database transaction is open.
 import asyncio
 import datetime as dt
 import logging
+import shutil
+import tempfile
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -31,6 +33,7 @@ from app.models import (
     Meeting,
     MeetingDecision,
     MeetingParticipant,
+    MeetingTrack,
     SpeakerProfile,
     Task,
     TranscriptSegment,
@@ -45,7 +48,9 @@ from app.services.notification_service import notify
 from app.services.pipeline_context import PipelineContext
 from app.services.org_settings_service import get_org_config
 from app.services.speaker_logic import Person, Turn, assign_labels, resolve_speakers
+from app.services.track_logic import merge_track_segments
 from app.utils.events import publish_meeting_event
+from app.utils.pii_redaction import REDACTION_VERSION, redact_pii, effective_transcript_text
 from app.utils.storage import get_storage
 
 log = logging.getLogger(__name__)
@@ -89,21 +94,75 @@ async def _with_retries(fn: Callable, *args, attempts: int = 3):
 
 
 # ---------- preprocessing ----------
-async def prepare_audio(ctx: PipelineContext) -> None:
-    """Validates the recording and converts it once to 16 kHz mono WAV (reused by every later stage)."""
+async def _ensure_work_dir(ctx: PipelineContext) -> Path:
+    if ctx.work_dir is None:
+        ctx.work_dir = Path(tempfile.mkdtemp(prefix=f"meetflow-{ctx.meeting_id}-"))
+    ctx.work_dir.mkdir(parents=True, exist_ok=True)
+    return ctx.work_dir
+
+
+async def prepare_tracks(ctx: PipelineContext, tracks: list) -> None:
+    """Decrypt tracks only into a task-scoped work directory and keep processed WAVs encrypted at rest."""
     storage = get_storage()
+    work_dir = await _ensure_work_dir(ctx)
+    prepared: list[dict] = []
+    for track in tracks:
+        processed_key = track.processed_storage_key
+        wav = work_dir / f"track-{track.id}.wav"
+        if processed_key and storage.exists(processed_key) and not ctx.force:
+            await asyncio.to_thread(storage.materialize_to, processed_key, wav)
+        else:
+            source = work_dir / f"track-{track.id}-source{Path(track.storage_key).suffix}"
+            await asyncio.to_thread(storage.materialize_to, track.storage_key, source)
+            processed_key = f"processed/{ctx.meeting_id}/track-{track.id}.wav"
+            await asyncio.to_thread(audio_service.to_wav_16k_mono, source, wav)
+            await asyncio.to_thread(storage.store_file, processed_key, wav)
+            source.unlink(missing_ok=True)
+        info = await asyncio.to_thread(audio_service.probe, wav)
+        if info.duration and info.duration > ctx.settings.max_audio_hours * 3600:
+            raise AudioError(f"The track {track.original_filename} is longer than the {ctx.settings.max_audio_hours:g}-hour limit.")
+        prepared.append({"id": track.id, "wav": wav, "offset": track.offset_seconds or 0.0, "label": track.speaker_label,
+                         "employee_id": track.employee_id, "match_status": track.match_status, "duration": info.duration or 0.0,
+                         "processed_key": processed_key})
+    total = max((p["offset"] + p["duration"] for p in prepared), default=0.0)
+    if total < 1:
+        raise AudioError("All of the tracks are empty or shorter than one second.")
+    async with ctx.sessions() as db:
+        for item in prepared:
+            await db.execute(update(MeetingTrack).where(MeetingTrack.id == item["id"]).values(
+                processed_storage_key=item["processed_key"], duration_seconds=item["duration"]))
+        await db.execute(update(Meeting).where(Meeting.id == ctx.meeting_id).values(duration_seconds=total))
+        await db.commit()
+    ctx.extra["tracks"] = prepared
+    ctx.duration = total
+
+
+async def prepare_audio(ctx: PipelineContext) -> None:
+    """Decrypt audio into task-scoped scratch space; persist the normalized WAV encrypted."""
+    storage = get_storage()
+    work_dir = await _ensure_work_dir(ctx)
+    async with ctx.sessions() as db:
+        tracks = list((await db.execute(select(MeetingTrack).where(MeetingTrack.meeting_id == ctx.meeting_id)
+                                        .order_by(MeetingTrack.created_at, MeetingTrack.id))).scalars().all())
+    if tracks:
+        await prepare_tracks(ctx, tracks)
+        return
     async with ctx.sessions() as db:
         audio = (await db.execute(select(AudioFile).where(AudioFile.meeting_id == ctx.meeting_id))).scalars().first()
         if audio is None:
             raise AudioError("This meeting has no audio file.")
         audio_id, src_key, processed_key = audio.id, audio.storage_key, audio.processed_storage_key
 
+    wav = work_dir / f"meeting-{audio_id}.wav"
     if processed_key and storage.exists(processed_key) and not ctx.force:
-        wav = storage.local_path(processed_key)
+        await asyncio.to_thread(storage.materialize_to, processed_key, wav)
     else:
+        source = work_dir / f"meeting-{audio_id}-source{Path(src_key).suffix}"
+        await asyncio.to_thread(storage.materialize_to, src_key, source)
         processed_key = f"processed/{ctx.meeting_id}/{audio_id}.wav"
-        wav = storage.path_for(processed_key)
-        await asyncio.to_thread(audio_service.to_wav_16k_mono, storage.local_path(src_key), wav)
+        await asyncio.to_thread(audio_service.to_wav_16k_mono, source, wav)
+        await asyncio.to_thread(storage.store_file, processed_key, wav)
+        source.unlink(missing_ok=True)
 
     info = await asyncio.to_thread(audio_service.probe, wav)
     if not info.duration or info.duration < 1:
@@ -161,7 +220,11 @@ async def stage_transcribe(ctx: PipelineContext) -> None:
     transcriber = get_transcriber(ctx.settings)
     language = ctx.settings.whisper_language or None
     initial_prompt = build_speech_prompt(org.company_vocabulary)
-    work_dir = get_storage().path_for(f"tmp/{ctx.meeting_id}/chunks")
+    tracks = ctx.extra.get("tracks")
+    if tracks:
+        await _transcribe_tracks(ctx, transcriber, tracks, language, initial_prompt)
+        return
+    work_dir = (await _ensure_work_dir(ctx)) / "chunks"
     segments = await _with_retries(_transcribe_chunked, transcriber, ctx.wav_path, language, work_dir, initial_prompt)
     segments = [s for s in segments if s.text.strip()]
     if not segments:
@@ -169,19 +232,55 @@ async def stage_transcribe(ctx: PipelineContext) -> None:
 
     async with ctx.sessions() as db:
         await db.execute(delete(TranscriptSegment).where(TranscriptSegment.meeting_id == ctx.meeting_id))
-        db.add_all(
-            TranscriptSegment(
-                meeting_id=ctx.meeting_id, segment_index=i, start_time=s.start, end_time=max(s.end, s.start),
-                original_text=s.text,  # raw ASR output: never modified after this point
-                asr_confidence=s.confidence, language=s.language,
-            )
-            for i, s in enumerate(sorted(segments, key=lambda x: x.start))
-        )
+        rows = []
+        for i, segment in enumerate(sorted(segments, key=lambda x: x.start)):
+            redaction = redact_pii(segment.text)
+            rows.append(TranscriptSegment(
+                meeting_id=ctx.meeting_id, segment_index=i, start_time=segment.start,
+                end_time=max(segment.end, segment.start),
+                original_text=segment.text,  # raw ASR output stays immutable in the database
+                redacted_text=redaction.text, pii_findings=redaction.findings,
+                redaction_version=REDACTION_VERSION,
+                asr_confidence=segment.confidence, language=segment.language,
+            ))
+        db.add_all(rows)
+        await db.commit()
+
+
+async def _transcribe_tracks(ctx: PipelineContext, transcriber, tracks: list[dict], language, initial_prompt) -> None:
+    """One transcription per track, moved onto the meeting clock and merged. Each line carries its track's speaker."""
+    per_track = []
+    for index, track in enumerate(tracks):
+        if hasattr(transcriber, "transcribe_track"):  # the mock: a slice of the canned script per track
+            segments = transcriber.transcribe_track(index, len(tracks))
+        else:
+            work_dir = (await _ensure_work_dir(ctx)) / "chunks" / str(track["id"])
+            segments = await _with_retries(_transcribe_chunked, transcriber, track["wav"], language, work_dir, initial_prompt)
+        per_track.append((track["offset"], segments))
+    merged = merge_track_segments(per_track)
+    if not merged:
+        raise TranscriptionError("No speech was detected in any of the tracks.")
+    async with ctx.sessions() as db:
+        await db.execute(delete(TranscriptSegment).where(TranscriptSegment.meeting_id == ctx.meeting_id))
+        rows = []
+        for i, m in enumerate(merged):
+            t = tracks[m.track_index]
+            redaction = redact_pii(m.text)
+            rows.append(TranscriptSegment(
+                meeting_id=ctx.meeting_id, segment_index=i, start_time=m.start, end_time=m.end, original_text=m.text,
+                redacted_text=redaction.text, pii_findings=redaction.findings, redaction_version=REDACTION_VERSION,
+                asr_confidence=m.confidence, language=m.language, speaker_label=t["label"], employee_id=t["employee_id"],
+                speaker_match_confidence=1.0 if t["employee_id"] else None, speaker_match_method="track" if t["employee_id"] else None,
+                speaker_manually_set=t["match_status"] == "MANUAL"))
+        db.add_all(rows)
         await db.commit()
 
 
 # ---------- diarization + speaker matching ----------
 async def stage_diarize(ctx: PipelineContext) -> None:
+    if ctx.extra.get("tracks"):  # every line already knows its speaker from its track
+        log.info("tracks in use: no diarization needed", extra={"meeting_id": str(ctx.meeting_id)})
+        return
     async with ctx.sessions() as db:
         manual = (await db.execute(
             select(func.count()).select_from(TranscriptSegment).where(
@@ -206,7 +305,7 @@ async def stage_diarize(ctx: PipelineContext) -> None:
         for seg, (label, _ratio) in zip(segments, assigned):
             seg.speaker_label = label
             if label:
-                texts.setdefault(label, []).append(seg.original_text)
+                texts.setdefault(label, []).append(effective_transcript_text(seg))
 
         # Roster = this meeting's participants who are in the employee directory.
         rows = (await db.execute(
@@ -283,6 +382,7 @@ async def run_pipeline(
     start_stage: ProcessingStatus, force: bool = False, num_speakers: int | None = None,
 ) -> None:
     ctx = PipelineContext(meeting_id, settings, sessions, force=force, num_speakers=num_speakers)
+    ctx.work_dir = Path(tempfile.mkdtemp(prefix=f"meetflow-{meeting_id}-"))
     current: ProcessingStatus | None = None
     try:
         async with sessions() as db:
@@ -292,6 +392,11 @@ async def run_pipeline(
                 return
             if not meeting.recording_consent_confirmed:
                 raise AudioError("Recording consent has not been confirmed for this meeting.")
+            if meeting.do_not_process:  # switched on after the job was queued: stop before touching anything
+                log.warning("meeting %s is marked do-not-process; skipping the queued job", meeting_id)
+                meeting.status = ProcessingStatus.UPLOADED
+                await db.commit()
+                return
             meeting.processing_started_at = meeting.processing_started_at or _now()
             meeting.processing_completed_at = None
             await db.commit()
@@ -321,3 +426,5 @@ async def run_pipeline(
     except Exception as exc:  # unexpected: record it, keep details out of the user-facing message
         log.exception("pipeline crashed at %s", current, extra={"meeting_id": str(meeting_id)})
         await _mark_failed(sessions, meeting_id, current, f"Unexpected error during {current.value if current else 'startup'}: {exc.__class__.__name__}. Check the server logs and retry.")
+    finally:
+        shutil.rmtree(ctx.work_dir, ignore_errors=True)

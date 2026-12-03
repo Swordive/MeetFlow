@@ -1,0 +1,28 @@
+# Reverse proxy for production: terminates TLS (certificates are requested and renewed automatically) and forwards to the API.
+# DOMAIN must be a public name that points at this server (ports 80 and 443 open).
+{$DOMAIN} {
+	encode zstd gzip
+
+	# Audio uploads: a little above MAX_UPLOAD_MB (500) so the application, not the proxy, gives the readable error.
+	request_body {
+		max_size 600MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Everything, including the live-recording WebSocket, goes to the API. The proxy sets X-Forwarded-For, which uvicorn
+	# trusts (--proxy-headers), so rate limiting and audit logs see the real client address.
+	reverse_proxy api:8000 {
+		health_uri /health
+		health_interval 15s
+		transport http {
+			read_timeout 10m
+			write_timeout 10m
+		}
+	}
+}

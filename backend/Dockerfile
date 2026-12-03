@@ -18,6 +18,11 @@ ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 RUN if [ "$INSTALL_ML" = "true" ]; then \
       pip install -r requirements-ml.txt --extra-index-url "$TORCH_INDEX_URL"; \
     fi
+# GPU only (see docker-compose.gpu.yml): the cuBLAS and cuDNN 9 libraries CTranslate2 (faster-whisper) needs on an NVIDIA GPU.
+ARG INSTALL_CUDA_LIBS=false
+RUN if [ "$INSTALL_CUDA_LIBS" = "true" ]; then \
+      pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"; \
+    fi
 
 COPY . .
 RUN useradd --create-home appuser \

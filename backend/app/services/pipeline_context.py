@@ -15,5 +15,6 @@ class PipelineContext:
     force: bool = False
     num_speakers: int | None = None
     wav_path: Path | None = None
+    work_dir: Path | None = None
     duration: float = 0.0
     extra: dict = field(default_factory=dict)

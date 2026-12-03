@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Protocol
 
 from app.config import Settings
+from app.integrations.pyannote_output import build_turns_and_vectors, unpack_pipeline_output
 from app.services.speaker_logic import Turn
 
 log = logging.getLogger(__name__)
@@ -73,21 +74,13 @@ class PyannoteDiarizer:
     def diarize(self, wav_path: Path, duration: float, num_speakers: int | None) -> DiarizationResult:
         pipeline = self._load()
         kwargs = {"num_speakers": num_speakers} if num_speakers else {}
-        output = pipeline(str(wav_path), return_embeddings=True, **kwargs)
-        diarization, embeddings = output if isinstance(output, tuple) else (output, None)
-
-        # Rename SPEAKER_00... to speaker_01... in order of first appearance.
-        raw_turns = [(t.start, t.end, lbl) for t, _, lbl in diarization.itertracks(yield_label=True)]
-        order: dict[str, str] = {}
-        for _, _, lbl in sorted(raw_turns):
-            order.setdefault(lbl, f"speaker_{len(order) + 1:02d}")
-        turns = [Turn(float(s), float(e), order[lbl]) for s, e, lbl in sorted(raw_turns)]
-
-        vectors: dict[str, list[float]] = {}
-        if embeddings is not None:
-            for idx, lbl in enumerate(diarization.labels()):
-                if idx < len(embeddings) and lbl in order:
-                    vectors[order[lbl]] = [float(x) for x in embeddings[idx]]
+        try:
+            output = pipeline(str(wav_path), return_embeddings=True, **kwargs)
+        except TypeError:  # a pyannote build that does not take return_embeddings: speakers still work, voice profiles just get no vectors
+            log.warning("this pyannote build does not return voice embeddings; voice profiles will not be enrolled")
+            output = pipeline(str(wav_path), **kwargs)
+        annotation, embeddings = unpack_pipeline_output(output)
+        turns, vectors = build_turns_and_vectors(annotation, embeddings)
         return DiarizationResult(turns, vectors)
 
 
