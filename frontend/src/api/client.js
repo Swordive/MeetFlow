@@ -1,5 +1,6 @@
 // Authenticated API client. Vite proxies /api to FastAPI during development.
 const BASE = import.meta.env.VITE_API_URL || "/api/v1";
+export const API_BASE = BASE;
 const STORE_KEY = "homingo.tokens";
 export const tokens = {
   get() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || null; } catch { return null; } },
@@ -16,4 +17,15 @@ export async function api(path,{method="GET",body,params,auth=true}={}){
  let res;try{res=await send();}catch{throw new ApiError(0,"Can't reach the server. Check that the backend is running.");}
  if(res.status===401&&auth&&(await refreshTokens()))res=await send();
  if(res.status===204)return null;const data=await res.json().catch(()=>null);if(!res.ok)throw new ApiError(res.status,messageFrom(data,`Request failed (${res.status}).`));return data;
+}
+
+// Download a file that needs the login token (a plain link cannot send it).
+export async function downloadFile(path, filename) {
+  const t = tokens.get();
+  const res = await fetch(`${BASE}${path}`, { headers: t?.access_token ? { Authorization: `Bearer ${t.access_token}` } : {} });
+  if (!res.ok) { const d = await res.json().catch(() => null); throw new ApiError(res.status, messageFrom(d, "Download failed.")); }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
 }
