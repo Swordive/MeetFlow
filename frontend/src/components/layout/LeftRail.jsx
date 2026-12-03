@@ -8,7 +8,7 @@ export default function LeftRail() {
   return (
     <nav className="rail" aria-label="Quick actions">
       <div className="rail__group">
-        <Link to="/" aria-label="Homingo home"><span className="brand-mark" /></Link>
+        <Link to="/" aria-label="MeetFlow home"><span className="brand-mark" /></Link>
         <button onClick={() => navigate(-1)} aria-label="Go back"><ArrowLeft size={18} strokeWidth={1.5} /></button>
       </div>
       <div className="rail__group">

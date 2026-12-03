@@ -11,7 +11,7 @@ from app.models.enums import DecisionKind, DocumentFormat, ProcessingStatus
 from app.schemas.common import Page, make_page
 from app.schemas.analysis_feedback import AnalysisFeedbackCreate, AnalysisFeedbackRead
 from app.schemas.meeting import (
-    AudioFileRead, MeetingCreate, MeetingDetail, MeetingRead, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
+    AudioFileRead, MeetingCreate, MeetingDetail, MeetingListRead, MeetingRead, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
     ProcessAccepted, ProcessRequest,
 )
 from app.schemas.outputs import (
@@ -39,7 +39,7 @@ async def create_meeting(body: MeetingCreate, request: Request, db: DbSession, s
     return await meeting_service.create_meeting(db, settings, user, body, _ip(request))
 
 
-@router.get("", response_model=Page[MeetingRead])
+@router.get("", response_model=Page[MeetingListRead])
 async def list_meetings(
     db: DbSession, user: CurrentUser, paging: Paging,
     q: Annotated[str | None, Query(max_length=100)] = None,
@@ -49,7 +49,15 @@ async def list_meetings(
     date_to: dt.datetime | None = None,
 ):
     items, total = await meeting_service.list_meetings(db, user, paging.offset, paging.page_size, q, status, project_id, date_from, date_to)
-    return make_page(MeetingRead, items, total, paging.page, paging.page_size)
+    recording_map = await meeting_service.recording_availability_map(db, [meeting.id for meeting in items])
+    rows = [
+        MeetingListRead(
+            **MeetingRead.model_validate(meeting).model_dump(),
+            has_audio=recording_map.get(meeting.id, False),
+        )
+        for meeting in items
+    ]
+    return Page[MeetingListRead](items=rows, total=total, page=paging.page, page_size=paging.page_size)
 
 
 @router.get("/{meeting_id}", response_model=MeetingDetail)

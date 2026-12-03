@@ -1,7 +1,8 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import LeftRail from "./LeftRail";
 import Frame from "../ui/Frame";
+import RouteErrorBoundary from "../ui/RouteErrorBoundary";
 
 const NAV = [
   { to: "/", label: "Dashboard", end: true },
@@ -10,12 +11,14 @@ const NAV = [
   { to: "/search", label: "Search" },
   { to: "/attention", label: "Attention" },
   { to: "/analytics", label: "Analytics", managersOnly: true },
+  { to: "/manage", label: "Manage", managersOnly: true },
   { to: "/notifications", label: "Notifications" },
   { to: "/settings", label: "Settings" },
 ];
 
 export default function AppShell() {
   const { user } = useAuth();
+  const location = useLocation();
   return (
     <div className="shell">
       <Frame className="shell__frame">
@@ -31,7 +34,7 @@ export default function AppShell() {
               <span>{user?.employee?.full_name || user?.email}</span>
             </div>
           </header>
-          <main><Outlet /></main>
+          <main><RouteErrorBoundary resetKey={location.pathname}><Outlet /></RouteErrorBoundary></main>
         </div>
       </Frame>
     </div>

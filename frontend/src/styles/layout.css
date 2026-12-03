@@ -45,13 +45,13 @@
 .topbar__user { font-size: var(--fs-13); color: var(--text-2); display: flex; gap: var(--sp-4); align-items: center; }
 
 .page { padding: var(--sp-7) var(--sp-6); display: grid; gap: var(--sp-7); }
-.page-head { display: grid; gap: var(--sp-4); }
+.page-head { display: grid; gap: var(--sp-3); align-content: start; }
 
 /* dashboard */
-.hero { position: relative; min-height: 360px; display: grid; align-content: end; gap: var(--sp-5); overflow: hidden; }
-.hero .title { position: relative; z-index: 1; }
+.hero { position: relative; min-height: 360px; display: grid; align-content: end; gap: var(--sp-3); overflow: hidden; }
+.hero .title { position: relative; z-index: 1; line-height: 1.12; }
 .hero__orb { position: absolute; right: -4%; top: -10%; width: min(46vw, 460px); aspect-ratio: 1; opacity: 0.9; }
-.hero__sub { max-width: 34ch; color: var(--text-2); position: relative; z-index: 1; }
+.hero__sub { max-width: 34ch; margin: 0; color: var(--text-2); position: relative; z-index: 1; line-height: 1.55; }
 
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .stat { padding: var(--sp-5) var(--sp-5) var(--sp-5) 0; display: grid; gap: var(--sp-3); }

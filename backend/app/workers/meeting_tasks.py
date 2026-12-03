@@ -73,3 +73,17 @@ async def _revise_mom(meeting_id: str, source_version: int) -> None:
 def revise_mom_task(meeting_id: str, source_version: int) -> None:
     """Create a new pending MoM version from a rejected version's evidence-grounded revision."""
     asyncio.run(_revise_mom(meeting_id, source_version))
+
+
+async def _fail_stale_queued() -> int:
+    from app.services.meeting_service import fail_stale_queued_meetings
+
+    async with worker_sessionmaker() as sessions:
+        async with sessions() as db:
+            return await fail_stale_queued_meetings(db)
+
+
+@celery_app.task(name="system.meeting_queue_watchdog")
+def fail_stale_queued_meetings_task() -> int:
+    """Mark pipeline jobs as failed when no worker claims them within the queue SLA."""
+    return asyncio.run(_fail_stale_queued())

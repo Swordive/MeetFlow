@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import LiveRoom from "../components/room/LiveRoom";
@@ -11,7 +11,13 @@ export default function GuestJoin() {
   const [name, setName] = useState("");
   const [accepted, setAccepted] = useState(false);
   const [join, setJoin] = useState(null);
-  const [ticket, setTicket] = useState("");   // session_token while we wait to be admitted
+  const [ticket, setTicket] = useState("");
+  const [sessionToken, setSessionToken] = useState("");
+  const [mainJoin, setMainJoin] = useState(null);
+  const [chat, setChat] = useState([]);
+  const [chatText, setChatText] = useState("");
+  const [breakoutName, setBreakoutName] = useState("");
+  const [isBreakout, setIsBreakout] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -25,7 +31,7 @@ export default function GuestJoin() {
     const t = setInterval(async () => {
       try {
         const data = await api("/public/rooms/wait", { params: { ticket }, auth: false });
-        if (data.token) { setJoin(data); setTicket(""); }
+        if (data.token) { setJoin(data); setMainJoin(data); setSessionToken(data.session_token || ticket); setTicket(""); }
       } catch (e) { setError(e.message); setTicket(""); }
     }, 3000);
     return () => clearInterval(t);
@@ -36,14 +42,48 @@ export default function GuestJoin() {
     setError("");
     try {
       const data = await api("/public/rooms/join", { method: "POST", auth: false, body: { token, display_name: name, accept_recording_notice: accepted } });
-      if (data.token) setJoin(data); else setTicket(data.session_token);
+      if (data.token) { setJoin(data); setMainJoin(data); setSessionToken(data.session_token || ""); } else { setTicket(data.session_token); setSessionToken(data.session_token); }
     } catch (err) { setError(err.message); }
   }
 
-  if (join) return <div className="page"><LiveRoom join={join} onLeave={() => setJoin(null)} /></div>;
+  useEffect(() => {
+    if (!join || !sessionToken) return undefined;
+    const loadChat = () => api("/public/rooms/chat", { params: { ticket: sessionToken }, auth: false }).then(setChat).catch(() => {});
+    loadChat(); const timer = setInterval(loadChat, 3000); return () => clearInterval(timer);
+  }, [join, sessionToken]);
+
+  const joinBreakout = useCallback(async (breakoutId, name) => {
+    if (!sessionToken) return setError("The guest session has expired. Reopen the invite link to rejoin.");
+    try {
+      const data = await api("/public/rooms/breakouts/join", { method: "POST", auth: false, body: { ticket: sessionToken, breakout_id: breakoutId } });
+      setBreakoutName(name || "Breakout room"); setIsBreakout(true); setJoin(data);
+    } catch (e) { setError(e.message); }
+  }, [sessionToken]);
+
+  const sendChat = async (e) => {
+    e.preventDefault(); if (!chatText.trim() || !sessionToken) return;
+    try { await api("/public/rooms/chat", { method: "POST", auth: false, body: { ticket: sessionToken, text: chatText.trim() } }); setChatText(""); }
+    catch (e) { setError(e.message); }
+  };
+
+  const returnToMain = useCallback(() => {
+    if (mainJoin) { setJoin(mainJoin); setIsBreakout(false); setBreakoutName(""); }
+    else setError("Reopen the meeting invite to return to the main room.");
+  }, [mainJoin]);
+
+  if (join) return <div className="page">
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <LiveRoom join={join} isBreakout={isBreakout} onBreakoutAssigned={joinBreakout} onReturnToMain={isBreakout ? returnToMain : undefined} onLeave={() => setJoin(null)} />
+    {isBreakout && breakoutName && <p className="muted">Current room: {breakoutName}</p>}
+    <section><span className="label">Chat</span><div className="chat">{chat.map((m) => <p key={m.id}><strong>{m.display_name}</strong>{m.to_identity ? " (private)" : ""}: {m.text}</p>)}</div><form className="chat__form" onSubmit={sendChat}><input value={chatText} onChange={(e) => setChatText(e.target.value)} placeholder="Type a message" maxLength={4000} /><button className="small-action">Send</button></form></section>
+  </div>;
   return (
     <div className="page">
-      <h1 className="display title">{preview ? preview.meeting_title : "Join meeting"}.</h1>
+      <header className="page-head">
+        <span className="label">MEETFLOW GUEST ACCESS</span>
+        <h1 className="display title">{preview ? preview.meeting_title : "Join meeting"}.</h1>
+        <p className="muted">Review the session details and recording notice before joining.</p>
+      </header>
       {error && <p className="form-error" role="alert">{error}</p>}
       {ticket && <p className="muted">Waiting for the host to let you in…</p>}
       {preview && !ticket && (

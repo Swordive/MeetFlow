@@ -32,7 +32,11 @@ export default function SearchAsk() {
 
   return (
     <div className="page">
-      <h1 className="display title">Search.</h1>
+      <header className="page-head">
+        <span className="label">WORKSPACE SEARCH</span>
+        <h1 className="display title">Search.</h1>
+        <p className="muted">Find moments, decisions and tasks across your meeting history.</p>
+      </header>
       <Tabs value={mode} onChange={(v) => { setMode(v); setResult(null); }} tabs={[{ value: "search", label: "Find text" }, { value: "ask", label: "Ask a question" }]} />
       <form className="chat__form" onSubmit={submit}>
         <input value={text} minLength={mode === "search" ? 2 : 3} required onChange={(e) => setText(e.target.value)}

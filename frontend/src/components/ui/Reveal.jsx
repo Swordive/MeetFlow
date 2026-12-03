@@ -8,10 +8,10 @@ export default function Reveal({ i = 0, as: Tag = "div", className = "", childre
   );
 }
 
-// Headline line that slides up from behind a mask.
+// Staggered headline line. It rises into place without clipping glyph descenders.
 export function MaskLine({ i = 0, children }) {
   return (
-    <span className="mask" style={{ "--i": i }}>
+    <span className="mask-line" style={{ "--i": i }}>
       <span>{children}</span>
     </span>
   );

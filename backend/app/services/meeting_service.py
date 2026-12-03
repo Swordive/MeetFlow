@@ -15,7 +15,7 @@ from app.dependencies import ROLE_RANK
 from app.models import (
     AudioFile, Department, Employee, Meeting, MeetingDecision, MeetingParticipant, MeetingTrack, Project, Task, TranscriptSegment, User,
 )
-from app.models.enums import EmployeeStatus, ProcessingStatus, Role, TaskStatus
+from app.models.enums import EmployeeStatus, NotificationType, ProcessingStatus, Role, TaskStatus
 from app.schemas.meeting import MeetingCreate, ParticipantsReplace, ProcessRequest
 from app.schemas.stage8 import DoNotProcessRequest
 from app.schemas.transcript import SpeakerCorrection, SpeakerRead
@@ -23,6 +23,7 @@ from app.services import audio_service
 from app.services.audit_service import audit
 from app.services.errors import ServiceError
 from app.services.pipeline_service import AUDIO_STAGES, IN_PROGRESS, PROGRESS, STAGE_ORDER, resolve_start_stage
+from app.services.notification_service import notify
 from app.services.processing_guard import ensure_processing_allowed
 from app.utils.events import publish_meeting_event
 from app.utils.storage import FileTooLarge, StorageError, get_storage
@@ -33,6 +34,74 @@ log = logging.getLogger(__name__)
 
 def _now() -> dt.datetime:
     return dt.datetime.now(dt.UTC)
+
+
+QUEUE_STALE_AFTER = dt.timedelta(minutes=20)
+QUEUE_STALE_REASON = (
+    "This meeting stayed in the processing queue for more than 20 minutes without a worker claiming it. "
+    "No AI processing stage started. Check that the Celery worker is running and consuming the pipeline queue, "
+    "then retry processing."
+)
+
+
+async def fail_stale_queued_meetings(
+    db: AsyncSession, *, meeting_ids: list[uuid.UUID] | None = None, user: User | None = None,
+) -> int:
+    """Turn orphaned QUEUED records into an actionable FAILED state.
+
+    This covers both an API request that successfully queued a task while no worker
+    was consuming the pipeline queue and room recordings whose enqueue step stalled.
+    The row lock makes the watchdog safe to run from Celery and from API reads.
+    """
+    cutoff = _now() - QUEUE_STALE_AFTER
+    stmt = select(Meeting).where(
+        Meeting.status == ProcessingStatus.QUEUED,
+        Meeting.updated_at < cutoff,
+        Meeting.deleted_at.is_(None),
+    )
+    if meeting_ids is not None:
+        if not meeting_ids:
+            return 0
+        stmt = stmt.where(Meeting.id.in_(meeting_ids))
+    if user is not None:
+        stmt = stmt.where(visibility_clause(user))
+    rows = (await db.execute(stmt.with_for_update(skip_locked=True))).scalars().all()
+    if not rows:
+        return 0
+
+    failed_at = _now()
+    failed_ids: list[uuid.UUID] = []
+    for meeting in rows:
+        # Re-check after acquiring the row lock in case a worker just claimed it.
+        if meeting.status != ProcessingStatus.QUEUED or meeting.updated_at >= cutoff:
+            continue
+        meeting.status = ProcessingStatus.FAILED
+        meeting.failed_stage = None
+        meeting.failure_reason = QUEUE_STALE_REASON
+        meeting.processing_completed_at = failed_at
+        await notify(
+            db,
+            meeting.created_by_user_id,
+            NotificationType.MEETING_FAILED,
+            f"Processing did not start: {meeting.title}",
+            QUEUE_STALE_REASON,
+            meeting_id=meeting.id,
+        )
+        failed_ids.append(meeting.id)
+
+    if not failed_ids:
+        return 0
+    await db.commit()
+    for meeting_id in failed_ids:
+        await publish_meeting_event(meeting_id, {
+            "type": "meeting.failed",
+            "status": "FAILED",
+            "progress_percent": 0,
+            "failed_stage": None,
+            "failure_reason": QUEUE_STALE_REASON,
+        })
+    log.warning("Marked %d orphaned meeting pipeline job(s) as FAILED", len(failed_ids))
+    return len(failed_ids)
 
 
 # ---------- permissions ----------
@@ -155,6 +224,8 @@ async def list_meetings(
     db: AsyncSession, user: User, offset: int, limit: int, q: str | None, status: ProcessingStatus | None,
     project_id: uuid.UUID | None, date_from: dt.datetime | None, date_to: dt.datetime | None,
 ) -> tuple[list[Meeting], int]:
+    # A list refresh is also a user-facing fallback if Celery Beat is not running.
+    await fail_stale_queued_meetings(db, user=user)
     stmt = select(Meeting).where(Meeting.deleted_at.is_(None), visibility_clause(user))
     if q:
         stmt = stmt.where(Meeting.title.icontains(q, autoescape=True))
@@ -177,6 +248,20 @@ async def has_recording(db: AsyncSession, meeting_id: uuid.UUID) -> bool:
     mixed = (await db.execute(select(func.count()).select_from(AudioFile).where(AudioFile.meeting_id == meeting_id))).scalar_one()
     tracks = (await db.execute(select(func.count()).select_from(MeetingTrack).where(MeetingTrack.meeting_id == meeting_id))).scalar_one()
     return bool(mixed or tracks)
+
+
+async def recording_availability_map(db: AsyncSession, meeting_ids: list[uuid.UUID]) -> dict[uuid.UUID, bool]:
+    """Batch recording availability for list rows without an N+1 query per meeting."""
+    if not meeting_ids:
+        return {}
+    audio_ids = set((await db.execute(
+        select(AudioFile.meeting_id).where(AudioFile.meeting_id.in_(meeting_ids))
+    )).scalars().all())
+    track_ids = set((await db.execute(
+        select(MeetingTrack.meeting_id).where(MeetingTrack.meeting_id.in_(meeting_ids))
+    )).scalars().all())
+    recorded = audio_ids | track_ids
+    return {meeting_id: meeting_id in recorded for meeting_id in meeting_ids}
 
 
 async def meeting_detail(db: AsyncSession, meeting: Meeting) -> tuple[list[MeetingParticipant], bool]:
@@ -402,6 +487,9 @@ async def start_processing(
 
 
 async def meeting_status(db: AsyncSession, meeting: Meeting) -> dict:
+    if meeting.status == ProcessingStatus.QUEUED:
+        await fail_stale_queued_meetings(db, meeting_ids=[meeting.id])
+        await db.refresh(meeting)
     count = (await db.execute(select(func.count()).select_from(TranscriptSegment).where(TranscriptSegment.meeting_id == meeting.id))).scalar_one()
     has_audio = await has_recording(db, meeting.id)
     decisions = (await db.execute(select(func.count()).select_from(MeetingDecision).where(MeetingDecision.meeting_id == meeting.id))).scalar_one()

@@ -9,7 +9,11 @@ export default function ComingNext() {
   const title = TITLES[pathname] || (pathname.startsWith("/meetings") ? "Meetings" : "Not found");
   return (
     <div className="page">
-      <h1 className="display title"><MaskLine>{title}.</MaskLine></h1>
+      <header className="page-head">
+        <span className="label">COMING NEXT</span>
+        <h1 className="display title"><MaskLine>{title}.</MaskLine></h1>
+        <p className="muted">A focused workspace for this part of the meeting workflow.</p>
+      </header>
       <Reveal i={2} className="empty">
         <p>This screen isn't built yet.</p>
         <p className="muted">It arrives in an upcoming stage. The Dashboard and sign-in are live.</p>

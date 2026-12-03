@@ -86,17 +86,17 @@ async def login_claim(body: LoginClaimRequest, request: Request, db: DbSession, 
 
 
 @router.get("/login/approve", response_class=HTMLResponse, include_in_schema=False, dependencies=[limited])
-async def login_approve_page(request: Request, token: str):
+async def login_approve_page(request: Request, token: str, settings: AppSettings):
     """The link in the email. It only shows a button: opening it must not approve anything by itself."""
-    return HTMLResponse(confirm_page(str(request.url.path), token), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+    return HTMLResponse(confirm_page(str(request.url.path), token, settings.frontend_base_url), headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 @router.post("/login/approve", response_class=HTMLResponse, include_in_schema=False, dependencies=[limited])
 async def login_approve(settings: AppSettings, token: Annotated[str, Form()]):
     ok = await auth_service.approve_login(settings, token)
-    page = result_page(True, "You can go back to the app and finish logging in.") if ok else \
-        result_page(False, "This link has expired or was already used. Log in again to get a new one.")
-    return HTMLResponse(page, status_code=200 if ok else 400, headers={"Cache-Control": "no-store"})
+    page = result_page(True, "Your sign-in has been approved. Return to the MeetFlow tab to finish logging in.", settings.frontend_base_url) if ok else \
+        result_page(False, "This link has expired or was already used. Return to MeetFlow and sign in again to request a new link.", settings.frontend_base_url)
+    return HTMLResponse(page, status_code=200 if ok else 400, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
 
 @router.post("/token", response_model=TokenPair | LoginPending | LoginMfaPending, dependencies=[limited])

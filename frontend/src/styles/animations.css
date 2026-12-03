@@ -1,6 +1,6 @@
 /* One orchestrated entrance, plus the few hover effects the design calls for. */
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } to { opacity: 1; transform: none; } }
-@keyframes mask-up { from { transform: translateY(105%); } to { transform: none; } }
+@keyframes line-rise { from { opacity: 0; transform: translateY(0.14em); } to { opacity: 1; transform: translateY(0); } }
 @keyframes draw-x { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes draw-y { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes spin-slow { to { transform: rotate(360deg); } }
@@ -9,8 +9,8 @@
 
 .reveal { opacity: 0; animation: rise 0.8s var(--ease) forwards; animation-delay: calc(var(--i, 0) * 90ms); }
 
-.mask { display: block; overflow: hidden; padding-bottom: 0.08em; }
-.mask > span { display: block; animation: mask-up 0.9s var(--ease) both; animation-delay: calc(var(--i, 0) * 90ms + 120ms); }
+.mask-line { display: block; overflow: visible; }
+.mask-line > span { display: block; line-height: inherit; animation: line-rise 0.9s var(--ease) both; animation-delay: calc(var(--i, 0) * 90ms + 120ms); }
 
 .line-x { transform-origin: left; animation: draw-x 1s var(--ease) both; }
 .line-y { transform-origin: top; animation: draw-y 1s var(--ease) both; }
@@ -26,6 +26,14 @@
   .reveal { opacity: 1; }
 }
 
-/* waveform orb */
-.orb__ring { transform-box: fill-box; transform-origin: center; animation: spin-slow 90s linear infinite; }
-.orb__bar { transform-box: fill-box; transform-origin: 50% 100%; animation: bar-pulse 2.8s ease-in-out infinite; }
+/* MeetFlow orb motion is native SVG animation with explicit pivots in Orb.jsx.
+   Do not set CSS transform/transform-origin/animation on these SVG groups:
+   CSS transforms can override the SVG transform attribute and stop or offset SMIL. */
+.orb__bar--accent { filter: drop-shadow(0 0 2px rgba(255, 208, 0, .48)); }
+.orb__orbit-track { stroke: rgba(255,255,255,.11); stroke-width: .7; stroke-dasharray: 1 6; }
+.orb__orbit-sweep { stroke-dasharray: 20 168; opacity: .58; }
+.orb__orbit-point { fill: var(--accent, #ffd000); filter: drop-shadow(0 0 3px rgba(255,208,0,.65)); }
+.orb__core { opacity: .97; filter: brightness(1.02); }
+.orb__aura { stroke: rgba(255,208,0,.24); stroke-width: .75; stroke-dasharray: 1 8; opacity: .28; }
+.orb__inner-trace { stroke: rgba(255,255,255,.055); stroke-width: .7; stroke-dasharray: 1 7; }
+.orb__core-glint { fill: rgba(255,255,255,.66); opacity: .52; }

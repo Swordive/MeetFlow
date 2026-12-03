@@ -1,0 +1,36 @@
+MeetFlow orb motion tune
+
+This is a focused frontend + backend update to the existing shared SVG orb.
+It does not replace the SVG geometry, viewBox, tick layout, core, ring rotation,
+CSS, layout, fonts, colours, or any other UI.
+
+Changes:
+- Yellow orbiting point and trail now move anticlockwise.
+- Yellow orbit cycle changes from 48 seconds to 42 seconds (slightly faster).
+- White and yellow radial tick extension increases from 3.5% to 13% of each
+  tick's length, with a 1.25 SVG-unit minimum. This gives a visible but still
+  restrained outward pulse. The inner ends remain anchored at the same radius.
+- Main radial ring remains clockwise with its existing 90-second cycle.
+- Frontend React SVG and backend-generated approval-page SVG use matching
+  animation parameters and tick-extension math.
+
+Files:
+- frontend/src/components/visual/Orb.jsx
+- backend/app/services/login_approval_logic.py
+- backend/app/tests/test_login_approval_pages.py
+
+Install:
+1. Extract this ZIP into the Homingo project root (the folder containing
+   frontend/ and backend/) and allow these files to overwrite.
+2. Restart the frontend dev server (`npm run dev`).
+3. Rebuild the backend API so approval pages use the updated SVG:
+   `docker compose --profile rooms up -d --build api`
+4. Hard-refresh the browser with Ctrl+Shift+R.
+
+No package installation or dependency changes are required.
+
+Validation performed:
+- Updated backend approval/orb tests: 5 passed.
+- Backend module compiles with Python.
+- Backend-generated SVG parses as XML, contains 56 ticks, preserves each
+  tick's anchored inner endpoint, and uses a 42-second anticlockwise orbit.

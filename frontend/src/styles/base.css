@@ -23,6 +23,7 @@ body::before {
 #root { position: relative; z-index: 1; }
 
 h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { font-kerning: normal; letter-spacing: -0.03em; line-height: 1.18; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 input, select, textarea { font: inherit; color: inherit; }
@@ -32,10 +33,28 @@ input, select, textarea { font: inherit; color: inherit; }
 .display {
   font-family: var(--font-display);
   font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 0.95;
+  letter-spacing: -0.045em;
+  line-height: 1.08;
+  font-kerning: normal;
+  text-wrap: balance;
 }
-.title { font-size: var(--fs-hero); }
+.title { font-size: var(--fs-hero); line-height: 1.08; }
+.page-heading {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-3);
+  min-width: 0;
+}
+.page-heading > .display,
+.page-head > .display { margin: 0; }
+.page-heading > p,
+.page-head > p {
+  margin: 0;
+  max-width: 70ch;
+  line-height: 1.55;
+}
+.page-heading > .label,
+.page-head > .label { margin-bottom: 1px; }
 .label {
   font-size: var(--fs-11);
   letter-spacing: 0.08em;

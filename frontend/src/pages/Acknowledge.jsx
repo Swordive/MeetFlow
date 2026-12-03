@@ -26,7 +26,11 @@ export default function Acknowledge() {
   const task = info?.task;
   return (
     <div className="page">
-      <h1 className="display title">Acknowledge task.</h1>
+      <header className="page-head">
+        <span className="label">TASK CONFIRMATION</span>
+        <h1 className="display title">Acknowledge task.</h1>
+        <p className="muted">Review the assignment details and confirm whether you can take ownership.</p>
+      </header>
       {error && <p className="form-error" role="alert">{error}</p>}
       {task && (
         <div className="form-panel">

@@ -14,7 +14,11 @@ export default function Attention() {
 
   return (
     <div className="page">
-      <h1 className="display title">Needs attention.</h1>
+      <header className="page-head">
+        <span className="label">FOLLOW-UP QUEUE</span>
+        <h1 className="display title">Needs attention.</h1>
+        <p className="muted">Work that needs a decision, clarification or owner.</p>
+      </header>
       {error && <p className="form-error">{error}</p>}
       {data && (
         <p className="muted">{data.total} item{data.total === 1 ? "" : "s"} · {Object.entries(data.counts_by_kind).map(([k, n]) => `${k.replaceAll("_", " ").toLowerCase()}: ${n}`).join(" · ")}</p>

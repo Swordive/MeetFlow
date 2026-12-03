@@ -17,16 +17,19 @@ export default function Analytics() {
 
   return (
     <div className="page">
-      <div className="list-head">
-        <h1 className="display title">Analytics.</h1>
+      <header className="page-head page-head--row">
+        <div className="page-heading">
+          <span className="label">WORKSPACE INSIGHTS</span>
+          <h1 className="display title">Analytics.</h1>
+          <p className="muted">{a ? `Showing ${a.scope === "all" ? "the whole organisation" : "your team"}.` : "A clear view of meeting throughput, workload and follow-through."}</p>
+        </div>
         <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Time window">
           <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option>
         </select>
-      </div>
+      </header>
       {error && <p className="form-error">{error}</p>}
       {a && (
         <>
-          <p className="muted">Showing {a.scope === "all" ? "the whole organisation" : "your team"}.</p>
           <section className="stats">
             <Block label="Meetings processed" value={`${a.meetings_processed}/${a.meetings_total}`} />
             <Block label="Tasks pending" value={a.tasks_pending} />

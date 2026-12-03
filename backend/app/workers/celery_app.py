@@ -34,6 +34,7 @@ celery_app.conf.update(
         "deliver-chat-integration-outbox": {"task": "integration.deliver_pending", "schedule": 30.0, "options": {"queue": "email"}},
         "dispatch-task-exports": {"task": "export.dispatch_pending", "schedule": 30.0, "options": {"queue": "email"}},
         "end-forgotten-rooms": {"task": "room.end_stale", "schedule": 600.0},
+        "fail-stale-meeting-jobs": {"task": "system.meeting_queue_watchdog", "schedule": 300.0},
     },
 )
 

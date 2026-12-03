@@ -386,9 +386,17 @@ async def run_pipeline(
     current: ProcessingStatus | None = None
     try:
         async with sessions() as db:
-            meeting = await db.get(Meeting, meeting_id)
+            # Serialize the worker's claim against the stale-queue watchdog. If the
+            # watchdog wins the row lock, this job sees FAILED and exits; if the
+            # worker wins, the updated_at timestamp refreshes before the watchdog.
+            meeting = (await db.execute(
+                select(Meeting).where(Meeting.id == meeting_id).with_for_update()
+            )).scalar_one_or_none()
             if meeting is None or meeting.deleted_at is not None:
                 log.warning("meeting %s vanished before processing", meeting_id)
+                return
+            if meeting.status != ProcessingStatus.QUEUED:
+                log.info("Skipping pipeline job for %s because its current status is %s", meeting_id, meeting.status)
                 return
             if not meeting.recording_consent_confirmed:
                 raise AudioError("Recording consent has not been confirmed for this meeting.")
@@ -399,6 +407,9 @@ async def run_pipeline(
                 return
             meeting.processing_started_at = meeting.processing_started_at or _now()
             meeting.processing_completed_at = None
+            # Explicitly refresh the queue heartbeat while still holding the row
+            # lock, including retries whose processing_started_at was already set.
+            meeting.updated_at = _now()
             await db.commit()
 
         current = start_stage

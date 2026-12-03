@@ -1,0 +1,13 @@
+MeetFlow login visual refinement
+
+Files:
+- frontend/src/styles/animations.css
+- frontend/src/styles/extensions.css
+
+Changes:
+- Stops rotation, bar pulsing, orbit sweep drift, and core/aura/glint breathing on the decorative waveform. The wheel stays stationary.
+- Makes the login artwork wheel responsive while preserving the existing SVG proportions and its desktop footprint.
+- Increases the small tagline contrast and uses a responsive readable font size.
+
+No backend files, dependencies, fonts, or design tokens changed.
+Apply by extracting this archive over the project root and restarting the Vite dev server.

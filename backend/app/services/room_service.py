@@ -582,9 +582,45 @@ async def _start_pipeline(db: AsyncSession, meeting: Meeting) -> bool:
     await audit(db, "meeting.process_requested", entity_type="meeting", entity_id=meeting.id, details={"start_stage": "TRANSCRIBING", "by": "room"})
     await notify(db, meeting.created_by_user_id, NotificationType.SYSTEM, f"Meeting ended: {meeting.title}", "Analysis has started.", meeting_id=meeting.id)
     await db.commit()
-    from app.workers.meeting_tasks import run_pipeline_task
 
-    await asyncio.to_thread(run_pipeline_task.delay, str(meeting.id), ProcessingStatus.TRANSCRIBING.value, False, None)
+    try:
+        from app.workers.meeting_tasks import run_pipeline_task  # keep Celery imports inside the guarded enqueue path
+        await asyncio.to_thread(run_pipeline_task.delay, str(meeting.id), ProcessingStatus.TRANSCRIBING.value, False, None)
+    except Exception:
+        log.exception("could not enqueue auto-processing for room meeting %s", meeting.id)
+        reason = (
+            "The room recording was saved, but the AI processing queue did not accept the job. "
+            "Check that the Celery worker is running and consuming the pipeline queue, then retry processing."
+        )
+        failed_at = _now()
+        await db.execute(
+            update(Meeting)
+            .where(Meeting.id == meeting.id, Meeting.status == ProcessingStatus.QUEUED)
+            .values(
+                status=ProcessingStatus.FAILED,
+                failed_stage=None,
+                failure_reason=reason,
+                processing_completed_at=failed_at,
+            )
+        )
+        await notify(
+            db,
+            meeting.created_by_user_id,
+            NotificationType.MEETING_FAILED,
+            f"Processing could not start: {meeting.title}",
+            reason,
+            meeting_id=meeting.id,
+        )
+        await db.commit()
+        await publish_meeting_event(meeting.id, {
+            "type": "meeting.failed",
+            "status": "FAILED",
+            "progress_percent": 0,
+            "failed_stage": None,
+            "failure_reason": reason,
+        })
+        return False
+
     await publish_meeting_event(meeting.id, {"type": "meeting.status", "status": "QUEUED", "progress_percent": 5})
     return True
 

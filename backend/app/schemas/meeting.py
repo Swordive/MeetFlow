@@ -48,6 +48,11 @@ class MeetingRead(BaseModel):
         return redact_pii(value).text if value is not None else None
 
 
+class MeetingListRead(MeetingRead):
+    """List row with recording availability so the UI can offer the correct next action."""
+    has_audio: bool = False
+
+
 class ParticipantRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
