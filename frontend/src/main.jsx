@@ -10,6 +10,7 @@ import "./styles/animations.css";
 import "./styles/layout.css";
 import "./styles/stage78.css";
 import "./styles/extensions.css";
+import "./styles/polish.css";
 
 createRoot(document.getElementById("root")).render(
   <React.StrictMode>

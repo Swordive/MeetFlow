@@ -76,7 +76,7 @@ input, select, textarea { font: inherit; color: inherit; }
   box-shadow: 0 0 24px rgba(255, 208, 0, 0.25);
   transition: transform 0.4s var(--ease);
 }
-.round-btn:hover .round-btn__dot { transform: translateY(3px); }
+.round-btn:hover .round-btn__dot { transform: translateX(3px); }
 .round-btn:disabled { opacity: 0.5; cursor: default; }
 
 .pill-btn {

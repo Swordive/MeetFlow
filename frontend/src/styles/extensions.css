@@ -661,3 +661,28 @@
   .meeting-list-row { align-items: flex-start; }
   .meeting-list-side { flex-direction: column; align-items: flex-end; }
 }
+
+/* Shared back-navigation treatment for meeting and task detail screens. */
+.detail-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: fit-content;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: .01em;
+  text-decoration: none;
+  transition: color .18s ease, transform .18s ease;
+}
+.detail-back-link::before {
+  content: "←";
+  color: var(--accent);
+  font-size: 16px;
+  line-height: 1;
+  transition: transform .18s ease;
+}
+.detail-back-link:hover { color: var(--text); }
+.detail-back-link:hover::before { transform: translateX(-3px); }
+.detail-back-link:focus-visible { outline: 1px solid var(--accent); outline-offset: 5px; }

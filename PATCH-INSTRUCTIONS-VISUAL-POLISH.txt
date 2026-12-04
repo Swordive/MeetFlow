@@ -1,0 +1,21 @@
+MeetFlow — restrained visual refinement patch
+
+This is a replacement for the earlier visual-polish patch. Apply it to the original MeetFlow project source.
+
+Files included:
+- frontend/src/main.jsx (adds one stylesheet import; all existing providers and app wiring remain unchanged)
+- frontend/src/styles/polish.css (small interaction/motion refinement layer)
+
+Apply:
+1. Extract this ZIP into the MeetFlow project root and overwrite frontend/src/main.jsx.
+2. Add frontend/src/styles/polish.css.
+3. Restart the frontend / run your normal build.
+
+Scope:
+- Reuses the existing tokens from tokens.css: palette, typography, spacing, radius and easing remain the source of truth.
+- Does not change component dimensions, page layout, navigation structure, workflows, or application logic.
+- Does not target, replace, or animate the SVG orb; its existing animation remains as authored.
+- Adds only subtle transitions and pressed-state feedback to existing controls and surfaces.
+- Respects prefers-reduced-motion.
+
+No backend changes, migrations, dependencies, or environment changes.

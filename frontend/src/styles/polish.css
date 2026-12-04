@@ -1,0 +1,69 @@
+/* MeetFlow refinement layer — interaction polish only.
+   Reuses the existing tokens and component geometry. The native SVG orb is intentionally untouched. */
+
+:root {
+  --mf-motion-standard: 180ms var(--ease);
+  --mf-motion-emphasis: 280ms var(--ease);
+}
+
+/* Keep existing layout, colour, radius and typography values; only smooth state changes. */
+:where(a, button, input, select, textarea, [role="button"]) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(.rail button, .rail a, .tab, .topbar__user a,
+  .pill-btn, .small-action, .text-button, .round-btn,
+  .auth-links a, .meeting-list-link, .meeting-list-next-step) {
+  transition-duration: var(--mf-motion-standard);
+  transition-timing-function: var(--ease);
+}
+
+:where(.pill-btn, .small-action, .text-button, .round-btn):not(:disabled):active {
+  transform: translateY(1px);
+}
+
+:where(.small-action, .text-button, .pill-btn):disabled {
+  cursor: not-allowed;
+}
+
+/* Surfaces respond gently without changing their dimensions or base appearance. */
+:where(.form-panel, .manage-panel, .conflict-panel, .privacy-option,
+  .chat, .live__stage, .live__notice, .employee-picker__list,
+  .detail-grid > div) {
+  transition: border-color var(--mf-motion-standard),
+    background-color var(--mf-motion-standard),
+    box-shadow var(--mf-motion-emphasis);
+}
+
+:where(.employee-picker__option, .task-row, .meeting-list-row,
+  .data-row, .hairline-row) {
+  transition: background-color var(--mf-motion-standard),
+    border-color var(--mf-motion-standard), color var(--mf-motion-standard);
+}
+
+:where(.employee-picker__option, .task-row__main, .meeting-list-row) :where(a, button) {
+  transition: color var(--mf-motion-standard), opacity var(--mf-motion-standard);
+}
+
+/* Inputs retain their existing focus treatment; only the return to rest is smoother. */
+:where(.field input, .field textarea, .field select,
+  .form-panel select, .manage-panel select, .task-filters select,
+  .task-filters > input, .management-actions input,
+  .employee-picker__search, .chat__form input) {
+  transition: border-color var(--mf-motion-standard),
+    background-color var(--mf-motion-standard),
+    box-shadow var(--mf-motion-standard);
+}
+
+:where(.status-dot, .live__connection-dot, .login__pending-dot) {
+  transition: opacity var(--mf-motion-standard), box-shadow var(--mf-motion-standard);
+}
+
+/* Honour the system accessibility preference without suppressing the product's SVG animation. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --mf-motion-standard: 1ms; --mf-motion-emphasis: 1ms; }
+  html { scroll-behavior: auto; }
+  :where(.pill-btn, .small-action, .text-button, .round-btn):not(:disabled):active {
+    transform: none;
+  }
+}

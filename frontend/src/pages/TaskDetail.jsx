@@ -123,11 +123,11 @@ export default function TaskDetail() {
   const isClosed = ["COMPLETED", "CANCELLED"].includes(task?.status);
   const overdueLabel = useMemo(() => task?.is_overdue ? "OVERDUE" : task?.status?.replaceAll("_", " "), [task]);
 
-  if (!task) return <div className="page"><Link to="/tasks">← Tasks</Link>{error ? <p className="form-error">{error}</p> : <p className="muted">Loading task…</p>}</div>;
+  if (!task) return <div className="page"><Link className="detail-back-link" to="/tasks">Tasks</Link>{error ? <p className="form-error">{error}</p> : <p className="muted">Loading task…</p>}</div>;
 
   return (
     <div className="page">
-      <Link to="/tasks">← All tasks</Link>
+      <Link className="detail-back-link" to="/tasks">All tasks</Link>
       <header className="task-detail-head">
         <div className="page-heading">
           <span className="label">Task · {task.priority} priority</span>

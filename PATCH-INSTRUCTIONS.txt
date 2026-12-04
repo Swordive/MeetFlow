@@ -1,17 +1,36 @@
-MeetFlow email approval: finish the original browser tab after approval
+MeetFlow login hand-off + original button position correction
 
-Replace these files in the project:
-- frontend/src/pages/Login.jsx
-- frontend/src/context/AuthContext.jsx
+This cumulative patch replaces:
+  frontend/src/pages/Login.jsx
+  frontend/src/context/AuthContext.jsx
+  frontend/src/styles/base.css
+  backend/app/services/login_approval_service.py
 
-What this fixes:
-After /auth/login/claim succeeds, the frontend now retains the returned token pair
-and separates approval from loading /auth/me. If the profile request has a temporary
-failure, the page shows an explicit Complete sign in action and retries using the
-same token pair. It does not request another email approval or claim a second login.
+Changes:
+- Restores the Sign in button to its original position in the login form. The
+  accidental right-alignment wrapper has been removed.
+- Keeps the shared yellow arrow button hover motion moving to the right
+  (translateX), in the direction the arrow points. This is a shared style, so
+  it applies to all RoundButton instances.
+- Keeps the pending email-approval and approved-token recovery logic.
+- Makes AuthContext.finishLogin share one in-flight completion promise. This
+  prevents React StrictMode effect replays/component recovery from launching
+  duplicate /auth/me hand-offs for the same pending sign-in.
+- Keeps backend claim retryable until the Redis request TTL expires, as in the
+  prior cumulative login patch.
 
-AuthContext also retries transient /auth/me failures for longer and keeps the app in
-its loading state while the profile is being resolved. No backend changes or database
-migrations are included.
+Install:
+1. Extract this ZIP into the MeetFlow repository root and replace these files.
+2. Restart/rebuild the frontend and restart the backend API.
+3. Test with one browser tab: enter email/password once, approve the email once,
+   then wait for the original tab to navigate.
 
-Restart the frontend dev server / rebuild the frontend after replacing the files.
+Verification:
+- Source-level consistency checked against the supplied MeetFlow project and
+  the previously issued login patches.
+- A live end-to-end login test against the user's Redis, database, and mail
+  provider has not been run.
+
+If the issue persists, capture only the status codes and response messages for:
+POST /auth/login, POST /auth/login/claim, GET /auth/me, POST /auth/refresh.
+Do not share access_token, refresh_token, login_id, approval links, or cookies.
