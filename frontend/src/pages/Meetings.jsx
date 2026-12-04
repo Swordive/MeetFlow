@@ -171,7 +171,7 @@ export function NewMeeting() {
     finally { setBusy(false); }
   }
 
-  return <div className="page"><Link className="detail-back-link" to="/meetings">All meetings</Link><header className="page-head"><span className="label">MEETING SETUP</span><h1 className="display title">New meeting.</h1><p className="muted">Create the meeting record, set participants and privacy, then upload a recording or start a live room.</p></header>
+  return <div className="page"><Link to="/meetings">← All meetings</Link><header className="page-head"><span className="label">MEETING SETUP</span><h1 className="display title">New meeting.</h1><p className="muted">Create the meeting record, set participants and privacy, then upload a recording or start a live room.</p></header>
     <form className="form-panel" onSubmit={submit}>
       <label className="field"><span className="label">Meeting title</span><input required maxLength="300" value={title} onChange={(e) => setTitle(e.target.value)}/></label>
       <label className="field"><span className="label">Description (optional)</span><textarea rows="3" value={description} onChange={(e) => setDescription(e.target.value)}/></label>
@@ -272,7 +272,7 @@ export function MeetingDetail() {
         : !processableStatus && !active
           ? "This meeting is already processed."
           : "";
-  return <div className="page"><Link className="detail-back-link" to="/meetings">All meetings</Link>{error && <p className="form-error">{error}</p>}{meeting && <>
+  return <div className="page"><Link to="/meetings">← All meetings</Link>{error && <p className="form-error">{error}</p>}{meeting && <>
     <header className="page-head"><span className="label">{meeting.source} · {meeting.status}</span><h1 className="display title meeting-title">{meeting.title}</h1><p className="muted">Created {formatDate(meeting.created_at)} · {meeting.scheduled_start ? `Scheduled ${formatDate(meeting.scheduled_start)}` : "Unscheduled"}{meeting.do_not_process ? " · PRIVACY RESTRICTED" : ""}</p></header>
     <div className="detail-grid meeting-detail-grid"><div><span className="label">Processing progress</span><h2>{status?.progress_percent ?? 0}%</h2><p className="muted">{status?.segment_count ?? 0} transcript segments · {status?.decision_count ?? 0} decisions · {status?.task_count ?? 0} tasks · {status?.needs_clarification_count ?? 0} need clarification</p></div><div><span className="label">Recording</span><p>{meeting.has_audio ? "Audio uploaded" : "No audio uploaded"}</p><p className="muted">Consent: {meeting.recording_consent_confirmed ? "Confirmed" : "Not confirmed"}</p>{meeting.failure_reason && <p className="form-error">{meeting.failure_reason}</p>}</div></div>
     <div className="action-row"><button className="round-btn" onClick={process} disabled={!canManage || busy || active || !processableStatus || !meeting.has_audio || meeting.do_not_process || !meeting.recording_consent_confirmed}>{busy ? "Starting…" : meeting.status === "FAILED" ? "Retry processing" : meeting.status === "UPLOADED" ? "Start processing" : "Already processed"}</button><button className="text-button" onClick={load}>Refresh status</button><Link className="text-button" to={`/meetings/${id}/room`}>Open meeting room</Link></div>

@@ -7,78 +7,17 @@ import Reveal, { MaskLine } from "../components/ui/Reveal";
 import RoundButton from "../components/ui/RoundButton";
 
 export default function Login() {
-  const { user, booting, login, finishLogin } = useAuth();
-  const PENDING_KEY = "meetflow.login.pending";
-  const [authReady, setAuthReady] = useState(!booting);
+  const { user, login, finishLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [pending, setPending] = useState(() => {
-    try {
-      const saved = sessionStorage.getItem("meetflow.login.pending");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  }); // persisted so a route remount cannot lose an in-progress approval
+  const [pending, setPending] = useState(null); // set when the login must be approved from an email
   const [pollNotice, setPollNotice] = useState("");
-  // Keep the approved token pair across a Login route remount. The tokens are
-  // also stored by AuthContext, but this copy lets the login hand-off recover
-  // without asking the user to enter credentials or approve the email again.
-  const [recoveryPair, setRecoveryPair] = useState(() => {
-    try {
-      const saved = sessionStorage.getItem("meetflow.login.recovery");
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [retryRecovery, setRetryRecovery] = useState(0);
-  const [finishing, setFinishing] = useState(false);
   const [mfa, setMfa] = useState(location.state?.mfaChallenge || null);
   const [mfaCode, setMfaCode] = useState("");
-
-  // Remember when the initial AuthProvider restore has completed. This flag
-  // stays ready while finishLogin temporarily toggles booting, so that its own
-  // state update does not cancel the recovery effect mid-request.
-  useEffect(() => {
-    if (!booting) setAuthReady(true);
-  }, [booting]);
-
-  // Complete the approved login from one place. If the Login component was
-  // remounted after approval, the sessionStorage copy restores this operation.
-  // Let AuthProvider finish its initial token restoration first to avoid racing
-  // two /auth/me requests on a fresh mount.
-  useEffect(() => {
-    if (!recoveryPair || !authReady || user) return undefined;
-    let active = true;
-    setFinishing(true);
-    setError("");
-    finishLogin(recoveryPair)
-      .then(() => {
-        if (!active) return;
-        try { sessionStorage.removeItem("meetflow.login.recovery"); } catch {}
-        setRecoveryPair(null);
-        navigate(location.state?.from || "/", { replace: true });
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err.message || "Approval succeeded, but MeetFlow could not finish loading your account. Please retry.");
-      })
-      .finally(() => {
-        if (active) setFinishing(false);
-      });
-    return () => { active = false; };
-  }, [recoveryPair, authReady, user, finishLogin, navigate, location.state?.from, retryRecovery]);
-
-  // A restored authenticated user no longer needs the recovery copy.
-  useEffect(() => {
-    if (!user) return;
-    try { sessionStorage.removeItem("meetflow.login.recovery"); } catch {}
-  }, [user]);
 
   // Poll sequentially: setInterval could overlap slow claim requests and create
   // duplicate one-time claims. Brief socket resets are transient while approval is pending.
@@ -116,7 +55,6 @@ export default function Login() {
           return;
         }
         setPending(null);
-        try { sessionStorage.removeItem(PENDING_KEY); } catch {}
         setPollNotice("");
         setError(err.message);
         return;
@@ -124,14 +62,17 @@ export default function Login() {
 
       if (cancelled) return;
       setPollNotice("");
-      // Persist approval before leaving the pending state. A route remount or
-      // redirect race must not discard the only copy needed to finish sign-in.
       try {
-        sessionStorage.setItem("meetflow.login.recovery", JSON.stringify(pair));
-        sessionStorage.removeItem(PENDING_KEY);
-      } catch {}
-      setRecoveryPair(pair);
-      setPending(null);
+        await finishLogin(pair);
+        if (!cancelled) navigate(location.state?.from || "/", { replace: true });
+      } catch (err) {
+        // finishLogin stores the token pair before loading /auth/me. Keep the
+        // session tokens; a refresh can complete the profile load after a reset.
+        if (!cancelled) {
+          setPending(null);
+          setError("Your approval was received, but the connection dropped while loading your account. Refresh this page to finish signing in.");
+        }
+      }
     };
 
     schedule(1200);
@@ -139,10 +80,9 @@ export default function Login() {
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [pending?.login_id]);
+  }, [pending?.login_id, finishLogin, navigate, location.state?.from]);
 
   if (user) return <Navigate to={location.state?.from || "/"} replace />;
-  if (booting && !recoveryPair) return <div className="loading-screen">Loading MeetFlow…</div>;
 
   async function onSubmit(e) {
     e.preventDefault();
@@ -151,12 +91,7 @@ export default function Login() {
     try {
       const waiting = await login(email.trim(), password);
       if (waiting?.mfa_required) setMfa(waiting);
-      else if (waiting?.login_id) {
-        const approval = { ...waiting, email: email.trim() };
-        try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(approval)); } catch {}
-        setPollNotice("");
-        setPending(approval);
-      }
+      else if (waiting?.login_id) { setPollNotice(""); setPending(waiting); }
       else navigate(location.state?.from || "/", { replace: true });
     } catch (err) {
       setError(err.status === 0
@@ -173,12 +108,7 @@ export default function Login() {
     try {
       const result = await api("/auth/login/2fa", { method: "POST", auth: false, body: { challenge_id: mfa.challenge_id, code: mfaCode.trim() } });
       setMfa(null); setMfaCode("");
-      if (result.login_id) {
-        const approval = { ...result, email: email.trim() };
-        try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(approval)); } catch {}
-        setPollNotice("");
-        setPending(approval);
-      }
+      if (result.login_id) { setPollNotice(""); setPending(result); }
       else { await finishLogin(result); navigate(location.state?.from || "/", { replace: true }); }
     } catch (err) {
       setError(err.status === 0
@@ -208,26 +138,18 @@ export default function Login() {
           <h2 className="display" style={{ fontSize: "var(--fs-48)" }}>Sign in.</h2>
           <p className="login__intro">Pick up where your conversations become clear next steps.</p>
         </Reveal>
-        {recoveryPair ? (
-          <Reveal i={3} className="login__pending">
-            <span className="label">Approval confirmed</span>
-            <h3 className="display login__pending-title">Finishing sign-in.</h3>
-            <p className="muted">Your email approval is complete. MeetFlow is syncing your account session.</p>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <div><RoundButton type="button" disabled={finishing || booting} onClick={() => setRetryRecovery((value) => value + 1)}>{finishing || booting ? "Finishing sign in" : "Complete sign in"}</RoundButton></div>
-          </Reveal>
-        ) : pending ? (
+        {pending ? (
           <Reveal i={3} className="login__pending">
             <span className="label">Sign-in approval</span>
             <h3 className="display login__pending-title">Check your inbox.</h3>
-            <p>We sent an approval request to <strong>{pending.email || email}</strong>.</p>
+            <p>We sent an approval request to <strong>{email}</strong>.</p>
             <p className="muted">Open the email, review the sign-in request and choose Approve. This page will finish signing you in automatically.</p>
             <div className="login__pending-status" role="status" aria-live="polite">
               <span className="login__pending-dot" /> Waiting for approval
             </div>
             {pollNotice && <p className="muted" role="status" aria-live="polite">{pollNotice}</p>}
             {error && <p className="form-error" role="alert">{error}</p>}
-            <button type="button" className="text-button" onClick={() => { setPending(null); try { sessionStorage.removeItem(PENDING_KEY); } catch {} setError(""); }}>
+            <button type="button" className="text-button" onClick={() => { setPending(null); setError(""); }}>
               Use a different account
             </button>
           </Reveal>
