@@ -16,6 +16,8 @@ export default function Login() {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null); // set when the login must be approved from an email
   const [pollNotice, setPollNotice] = useState("");
+  const [recoveryPair, setRecoveryPair] = useState(null);
+  const [finishing, setFinishing] = useState(false);
   const [mfa, setMfa] = useState(location.state?.mfaChallenge || null);
   const [mfaCode, setMfaCode] = useState("");
 
@@ -62,16 +64,18 @@ export default function Login() {
 
       if (cancelled) return;
       setPollNotice("");
+      // The claim succeeded. Keep its token pair locally so a temporary /auth/me
+      // failure can be retried without polling/claiming again or asking for approval.
+      setRecoveryPair(pair);
+      setPending(null);
+      setFinishing(true);
       try {
         await finishLogin(pair);
-        if (!cancelled) navigate(location.state?.from || "/", { replace: true });
+        setRecoveryPair(null);
+        navigate(location.state?.from || "/", { replace: true });
       } catch (err) {
-        // finishLogin stores the token pair before loading /auth/me. Keep the
-        // session tokens; a refresh can complete the profile load after a reset.
-        if (!cancelled) {
-          setPending(null);
-          setError("Your approval was received, but the connection dropped while loading your account. Refresh this page to finish signing in.");
-        }
+        setFinishing(false);
+        setError("Your email approval was received. MeetFlow saved the sign-in session but could not load your account yet. Try completing sign-in again below.");
       }
     };
 
@@ -138,7 +142,24 @@ export default function Login() {
           <h2 className="display" style={{ fontSize: "var(--fs-48)" }}>Sign in.</h2>
           <p className="login__intro">Pick up where your conversations become clear next steps.</p>
         </Reveal>
-        {pending ? (
+        {recoveryPair ? (
+          <Reveal i={3} className="login__pending">
+            <span className="label">Approval confirmed</span>
+            <h3 className="display login__pending-title">Finishing sign-in.</h3>
+            <p className="muted">Your email approval is complete. MeetFlow is syncing your account session.</p>
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <div><RoundButton type="button" disabled={finishing} onClick={async () => {
+              setFinishing(true); setError("");
+              try {
+                await finishLogin(recoveryPair);
+                setRecoveryPair(null);
+                navigate(location.state?.from || "/", { replace: true });
+              } catch (err) {
+                setError(err.message || "Could not load your account. Check your connection and retry.");
+              } finally { setFinishing(false); }
+            }}>{finishing ? "Finishing sign in" : "Complete sign in"}</RoundButton></div>
+          </Reveal>
+        ) : pending ? (
           <Reveal i={3} className="login__pending">
             <span className="label">Sign-in approval</span>
             <h3 className="display login__pending-title">Check your inbox.</h3>

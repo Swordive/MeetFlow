@@ -1,7 +1,9 @@
 """A password login that must be approved by clicking a link in an e-mail. State is kept in Redis and expires on its own:
   start()   after the password is right: remembers the pending login, returns (login_id, approve_token)
   approve() the e-mail link was confirmed: marks it approved (one use)
-  claim()   the app that typed the password swaps its login_id for the user once approved (one use)
+  claim()   the app that typed the password swaps its login_id for the user once approved.
+            Claims are retryable until the request TTL expires so a dropped HTTP response
+            cannot force the user to approve a second email.
 The login_id (held by the app) and the approve token (sent by e-mail) are separate secrets, so neither alone is enough."""
 import uuid
 
@@ -61,19 +63,21 @@ async def approve(settings: Settings, approve_token: str) -> bool:
 async def claim(settings: Settings, login_id: str) -> tuple[uuid.UUID, int]:
     client = aioredis.from_url(settings.redis_url)
     try:
+        # Do not delete the request when it is claimed. The API response can be lost
+        # after the server has issued tokens (for example, a brief proxy/socket reset).
+        # Keeping the approved request until its existing TTL lets the frontend retry
+        # /login/claim with the same login_id instead of forcing another email approval.
         data = await client.hgetall(_req(login_id))
         if not data:
-            raise ServiceError(410, "This login request has expired or was already used. Log in again.")
+            raise ServiceError(410, "This login request has expired. Sign in again.")
         if data.get(b"approved") != b"1":
             raise ServiceError(409, "Not approved yet. Open the link in the email, press Approve, then try again.")
-        if await client.delete(_req(login_id)) != 1:  # two claims at once: only one wins
-            raise ServiceError(410, "This login request has expired or was already used. Log in again.")
         # Requests created before token-version binding existed are treated as version 0.
         # Any account security change since then invalidates the pending login at claim time.
         try:
             token_version = int(data.get(b"token_version", b"0"))
             return uuid.UUID(data[b"user_id"].decode()), token_version
         except (ValueError, KeyError):
-            raise ServiceError(410, "This login request is invalid. Log in again.") from None
+            raise ServiceError(410, "This login request is invalid. Sign in again.") from None
     finally:
         await client.aclose()
