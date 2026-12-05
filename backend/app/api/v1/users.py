@@ -1,9 +1,9 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, status
 
-from app.dependencies import CurrentUser, DbSession, Paging, RequireAdmin
+from app.dependencies import CurrentUser, DbSession, Paging, RequireAdmin, RequireSuperAdmin
 from app.models import User
 from app.schemas.auth import ActiveUpdate, RoleUpdate, UserRead
 from app.schemas.common import Page, make_page
@@ -31,3 +31,9 @@ async def change_role(user_id: uuid.UUID, body: RoleUpdate, request: Request, db
 @router.patch("/{user_id}/active", response_model=UserRead)
 async def change_active(user_id: uuid.UUID, body: ActiveUpdate, request: Request, db: DbSession, actor: CurrentUser):
     return await user_service.set_active(db, actor, user_id, body.is_active, _ip(request))
+
+
+@router.delete("/{user_id}/permanent", status_code=status.HTTP_204_NO_CONTENT, dependencies=[RequireSuperAdmin])
+async def delete_user_permanently(user_id: uuid.UUID, request: Request, db: DbSession, actor: CurrentUser):
+    """Super Administrators only. Permanently deletes a user who has already been disabled."""
+    await user_service.delete_user_permanently(db, actor, user_id, _ip(request))

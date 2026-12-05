@@ -1,0 +1,20 @@
+PATCH: Super Admin can permanently delete disabled users
+=========================================================
+Unzip this over the project root (it overwrites three files):
+  backend/app/services/user_service.py   (adds delete_user_permanently)
+  backend/app/api/v1/users.py            (adds DELETE /api/v1/users/{user_id}/permanent)
+  frontend/src/components/management/AccountsPanel.jsx
+      - "Delete permanently" button on disabled accounts (Super Admin only, never on your own row)
+      - confirmation dialog, success notice, list refresh
+      - new "Show disabled accounts only" filter
+
+No database migration and no new CSS needed (uses existing text-button / danger-link styles).
+
+Rules enforced by the backend:
+  - SUPER_ADMIN only (403 otherwise)
+  - cannot delete yourself (400)
+  - user must already be disabled (is_active = false), else 409
+  - audit entry "user.permanently_deleted" is written (email + role in details)
+  - employee directory record is NOT deleted
+
+API: DELETE /api/v1/users/{user_id}/permanent  -> 204

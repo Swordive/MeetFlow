@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import ROLE_RANK
@@ -75,3 +75,30 @@ async def set_active(db: AsyncSession, actor: User, user_id: uuid.UUID, active: 
     )
     await db.commit()
     return target
+
+
+async def delete_user_permanently(db: AsyncSession, actor: User, user_id: uuid.UUID, ip: str | None) -> None:
+    """Hard-delete a DISABLED user. Super Administrators only.
+
+    All foreign keys to users.id are SET NULL or CASCADE, so created tasks/meetings are kept
+    (creator becomes NULL) while the user's tokens, notifications and live sessions are removed.
+    """
+    if actor.role != Role.SUPER_ADMIN:
+        raise ServiceError(403, "Only a Super Administrator can permanently delete users.")
+    if actor.id == user_id:
+        raise ServiceError(400, "You cannot delete your own account.")
+
+    # db.get (not _load) so soft-deleted users can be purged too.
+    target = await db.get(User, user_id)
+    if target is None:
+        raise ServiceError(404, "User not found.")
+    if target.is_active:
+        raise ServiceError(409, "Disable the user before deleting them permanently.")
+
+    # Keep a trace: audit rows authored by the deleted user get actor_user_id = NULL from the DB.
+    await audit(
+        db, "user.permanently_deleted", actor_id=actor.id, entity_type="user", entity_id=target.id, ip=ip,
+        details={"email": target.email, "role": target.role.value},
+    )
+    await db.execute(delete(User).where(User.id == target.id))
+    await db.commit()
