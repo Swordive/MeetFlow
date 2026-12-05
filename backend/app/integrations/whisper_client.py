@@ -1,5 +1,8 @@
+import json
 import logging
 import math
+import time
+import wave
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -163,6 +166,137 @@ class OpenAITranscriber:
         ]
 
 
+class GeminiTranscriber:
+    """Transcription with a Google AI Studio key: upload the WAV (Files API), then ask for timed JSON segments.
+
+    Timestamps are estimated by the model and no confidence score is available (confidence is None).
+    """
+
+    max_file_bytes = 19_500_000  # a bit over 10 minutes of 16 kHz mono WAV; the caller chunks longer audio
+    API = "https://generativelanguage.googleapis.com"
+    SCHEMA = {
+        "type": "ARRAY",
+        "items": {
+            "type": "OBJECT",
+            "properties": {
+                "start": {"type": "STRING", "description": "MM:SS"},
+                "end": {"type": "STRING", "description": "MM:SS"},
+                "text": {"type": "STRING"},
+                "language": {"type": "STRING", "description": "ISO 639-1 code"},
+            },
+            "required": ["start", "end", "text"],
+        },
+    }
+
+    def __init__(self, settings: Settings):
+        if not settings.openai_api_key:
+            raise RuntimeError("OPENAI_API_KEY (your Google AI Studio key) is required for WHISPER_PROVIDER=gemini.")
+        self.model = settings.openai_transcription_model
+        self.headers = {"x-goog-api-key": settings.openai_api_key}
+
+    def transcribe(self, wav_path: Path, language: str | None, initial_prompt: str | None = None) -> list[RawSegment]:
+        try:
+            with httpx.Client(timeout=httpx.Timeout(600.0)) as client:
+                uploaded = self._upload(client, wav_path)
+                try:
+                    body = self._generate(client, uploaded, language, initial_prompt)
+                finally:
+                    self._delete(client, uploaded)
+        except httpx.HTTPError as exc:
+            raise TransientProviderError(f"Transcription request failed: {exc.__class__.__name__}") from None
+        return self._parse(body, _wav_seconds(wav_path))
+
+    @staticmethod
+    def _check(resp: httpx.Response) -> httpx.Response:
+        if resp.status_code == 429 or resp.status_code >= 500:
+            raise TransientProviderError(f"Transcription service returned {resp.status_code}")
+        if resp.status_code >= 400:
+            log.error("Gemini rejected the request: %s", resp.text[:500])
+            raise TranscriptionError(f"Transcription service rejected the request ({resp.status_code}).")
+        return resp
+
+    def _upload(self, client: httpx.Client, wav_path: Path) -> dict:
+        data = wav_path.read_bytes()
+        start = self._check(client.post(
+            f"{self.API}/upload/v1beta/files",
+            headers={**self.headers, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
+                     "X-Goog-Upload-Header-Content-Length": str(len(data)),
+                     "X-Goog-Upload-Header-Content-Type": "audio/wav"},
+            json={"file": {"display_name": "meeting-audio"}},
+        ))
+        done = self._check(client.post(
+            start.headers["x-goog-upload-url"], content=data,
+            headers={"X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize"},
+        ))
+        info = done.json()["file"]
+        for _ in range(60):
+            if info.get("state") != "PROCESSING":
+                return info
+            time.sleep(2)
+            info = self._check(client.get(f"{self.API}/v1beta/{info['name']}", headers=self.headers)).json()
+        raise TransientProviderError("Transcription service is still processing the audio.")
+
+    def _generate(self, client: httpx.Client, uploaded: dict, language: str | None, initial_prompt: str | None) -> dict:
+        prompt = (
+            "Transcribe all speech in this recording, word for word. Do not translate or summarise. "
+            "Split it into short segments of one sentence or phrase, in order, with start and end times as MM:SS. "
+            "If there is no speech, return an empty list."
+        )
+        if language:
+            prompt += f" The spoken language code is {language}."
+        if initial_prompt:
+            prompt += " Context: " + initial_prompt[:900]
+        return self._check(client.post(
+            f"{self.API}/v1beta/models/{self.model}:generateContent", headers=self.headers,
+            json={
+                "contents": [{"parts": [
+                    {"text": prompt},
+                    {"file_data": {"mime_type": "audio/wav", "file_uri": uploaded["uri"]}},
+                ]}],
+                "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                     "responseSchema": self.SCHEMA},
+            },
+        )).json()
+
+    def _delete(self, client: httpx.Client, uploaded: dict) -> None:
+        try:  # best effort: Google removes uploads after 48 hours anyway
+            client.delete(f"{self.API}/v1beta/{uploaded['name']}", headers=self.headers)
+        except httpx.HTTPError:
+            log.warning("Could not delete the uploaded audio from Gemini.")
+
+    @staticmethod
+    def _parse(body: dict, duration: float) -> list[RawSegment]:
+        try:
+            candidate = body["candidates"][0]
+            if candidate.get("finishReason") not in (None, "STOP"):
+                raise TranscriptionError(f"Transcription was cut off ({candidate['finishReason']}).")
+            text = "".join(part.get("text", "") for part in candidate["content"]["parts"])
+            out = []
+            for item in json.loads(text):
+                words = str(item["text"]).strip()
+                if not words:
+                    continue
+                start = min(_clock_seconds(item["start"]), duration)
+                end = min(max(_clock_seconds(item["end"]), start), duration)
+                out.append(RawSegment(start, end, words, None, item.get("language")))
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise TransientProviderError("Transcription service returned an unreadable answer.") from None
+        return out
+
+
+def _clock_seconds(value: str) -> float:
+    """'MM:SS', 'HH:MM:SS' or plain seconds -> seconds."""
+    total = 0.0
+    for part in str(value).split(":"):
+        total = total * 60 + float(part)
+    return max(total, 0.0)
+
+
+def _wav_seconds(path: Path) -> float:
+    with wave.open(str(path), "rb") as wav:
+        return wav.getnframes() / wav.getframerate()
+
+
 def get_transcriber(settings: Settings) -> Transcriber:
     provider = settings.whisper_provider
     if provider == "mock":
@@ -173,4 +307,6 @@ def get_transcriber(settings: Settings) -> Transcriber:
         return FasterWhisperTranscriber(settings)
     if provider == "openai":
         return OpenAITranscriber(settings)
+    if provider == "gemini":
+        return GeminiTranscriber(settings)
     raise RuntimeError(f"Unknown WHISPER_PROVIDER: {provider}")
