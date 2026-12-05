@@ -18,7 +18,7 @@ services:
     branch: main
     rootDir: backend
     healthCheckPath: /health
-    dockerCommand: sh -c "export DATABASE_URL=postgresql+asyncpg://${DATABASE_URL#*://} && alembic upgrade head && (celery -A app.workers.celery_app.celery_app worker -B --loglevel=INFO --concurrency=1 -Q default,pipeline,email --schedule=/tmp/beat &) && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    dockerCommand: sh /app/start-render.sh
     envVars:
       - key: DATABASE_URL
         fromDatabase:
