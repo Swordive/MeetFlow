@@ -15,11 +15,12 @@
   --done: #7db88a;
   --danger: #e5484d;
 
-  --font-display: "Inter Tight", "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Inter", "Helvetica Neue", Arial, sans-serif;
   --font-body: "Inter", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
 
   --fs-11: 11px;
+  --fs-12: 12px;
   --fs-13: 13px;
   --fs-15: 15px;
   --fs-18: 18px;

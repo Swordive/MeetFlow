@@ -395,7 +395,7 @@
   align-items: center;
   gap: 9px;
   color: var(--text-2);
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
   font-size: clamp(10px, .68vw, 11px);
   letter-spacing: .085em;
 }

@@ -25,7 +25,8 @@
 .rail button:hover, .rail a:hover { color: var(--accent); }
 
 .brand-mark {
-  width: 18px; height: 24px; border: 2px solid var(--accent); display: block;
+  width: 26px; height: 25px; display: block;
+  background: url("/logo-mark.svg") center / contain no-repeat;
 }
 
 .topbar {
@@ -56,7 +57,7 @@
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .stat { padding: var(--sp-5) var(--sp-5) var(--sp-5) 0; display: grid; gap: var(--sp-3); }
 .stat + .stat { padding-left: var(--sp-5); border-left: 1px solid var(--line); }
-.stat__n { font-family: var(--font-mono); font-size: var(--fs-48); letter-spacing: -0.04em; line-height: 1; }
+.stat__n { font-family: var(--font-display); font-variant-numeric: tabular-nums; font-size: var(--fs-48); letter-spacing: -0.04em; line-height: 1; }
 .stat--alert .stat__n { color: var(--danger); }
 
 .list-head { display: flex; justify-content: space-between; align-items: baseline; }

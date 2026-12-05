@@ -23,7 +23,9 @@ body::before {
 #root { position: relative; z-index: 1; }
 
 h1, h2, h3, p { margin: 0; }
-h1, h2, h3 { font-kerning: normal; letter-spacing: -0.03em; line-height: 1.18; }
+h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 600; font-kerning: normal; letter-spacing: -0.03em; line-height: 1.18; }
+button, input, select, textarea, option, label { font-family: inherit; }
+table, th, td { font-family: inherit; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; color: inherit; cursor: pointer; }
 input, select, textarea { font: inherit; color: inherit; }

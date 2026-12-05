@@ -1,6 +1,6 @@
 # MeetFlow frontend
 
-MeetFlow's frontend is a React 18 + Vite single-page application. It talks to the FastAPI backend through `/api/v1` and uses the backend's bearer-token/session endpoints. The interface keeps the existing MeetFlow design system: Inter Tight display typography, Inter body text, JetBrains Mono metadata, a near-black surface palette and the yellow accent.
+MeetFlow's frontend is a React 18 + Vite single-page application. It talks to the FastAPI backend through `/api/v1` and uses the backend's bearer-token/session endpoints. The interface keeps the existing MeetFlow design system: Inter for all UI text (headings use heavier weight and tighter spacing), JetBrains Mono metadata, a near-black surface palette and the yellow accent.
 
 ## Requirements
 

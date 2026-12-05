@@ -30,3 +30,6 @@ ENV/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local Postman environment files
+backend/docs/postman/*.local.postman_environment.json
