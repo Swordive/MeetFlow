@@ -54,13 +54,6 @@ services:
       - { key: REQUIRE_EMAIL_VERIFICATION, value: "false" }
       - { key: REGISTRATION_REQUIRES_DIRECTORY_MATCH, value: "false" }
       - { key: ROOMS_ENABLED, value: "false" }
-      # Google sign-in. The two secrets are typed into the Render dashboard, never into this file.
-      - key: GOOGLE_CLIENT_ID
-        sync: false
-      - key: GOOGLE_CLIENT_SECRET
-        sync: false
-      - { key: GOOGLE_LOGIN_REDIRECT_URI, value: "https://meetflow-api-uo5q.onrender.com/api/v1/auth/oauth/google/callback" }
-      - { key: OAUTH_LOGIN_ALLOWED_DOMAINS, value: "gmail.com,meetflow.co.in" }
 
   - type: web
     name: meetflow-web
@@ -75,3 +68,4 @@ services:
       - type: rewrite
         source: /*
         destination: /index.html
+
