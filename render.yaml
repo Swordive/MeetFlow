@@ -41,9 +41,9 @@ services:
       - { key: APP_ENV, value: production }
       - { key: DEBUG, value: "false" }
       - { key: STORAGE_PATH, value: /app/storage }
-      - { key: CORS_ORIGINS, value: "https://meetflow-web.onrender.com" }
-      - { key: FRONTEND_BASE_URL, value: "https://meetflow-web.onrender.com" }
-      - { key: PUBLIC_BASE_URL, value: "https://meetflow-api.onrender.com" }
+      - { key: CORS_ORIGINS, value: "https://meetflow-web-244g.onrender.com" }
+      - { key: FRONTEND_BASE_URL, value: "https://meetflow-web-244g.onrender.com" }
+      - { key: PUBLIC_BASE_URL, value: "https://meetflow-api-uo5q.onrender.com" }
       - { key: LLM_PROVIDER, value: openai }
       - { key: WHISPER_PROVIDER, value: gemini }
       - { key: DIARIZATION_PROVIDER, value: none }
@@ -63,7 +63,7 @@ services:
     buildCommand: npm ci && npm run build
     staticPublishPath: dist
     envVars:
-      - { key: VITE_API_URL, value: "https://meetflow-api.onrender.com/api/v1" }
+      - { key: VITE_API_URL, value: "https://meetflow-api-uo5q.onrender.com/api/v1" }
     routes:
       - type: rewrite
         source: /*
