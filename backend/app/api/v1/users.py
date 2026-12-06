@@ -34,6 +34,12 @@ async def change_active(user_id: uuid.UUID, body: ActiveUpdate, request: Request
 
 
 @router.delete("/{user_id}/permanent", status_code=status.HTTP_204_NO_CONTENT, dependencies=[RequireSuperAdmin])
-async def delete_user_permanently(user_id: uuid.UUID, request: Request, db: DbSession, actor: CurrentUser):
-    """Super Administrators only. Permanently deletes a user who has already been disabled."""
-    await user_service.delete_user_permanently(db, actor, user_id, _ip(request))
+async def delete_user_permanently(
+    user_id: uuid.UUID, request: Request, db: DbSession, actor: CurrentUser,
+    erase: Annotated[bool, Query(description="Also erase the linked employee record and every trace of the person")] = False,
+):
+    """Super Administrators only. Permanently deletes a user who has already been disabled.
+
+    With erase=true the employee record (code and e-mail) and related personal data are removed too.
+    """
+    await user_service.delete_user_permanently(db, actor, user_id, _ip(request), erase=erase)

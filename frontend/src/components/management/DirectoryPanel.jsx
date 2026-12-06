@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api/client";
+import { useAuth } from "../../context/AuthContext";
 import Tabs from "../ui/Tabs";
 
 const emptyEmployee = { employee_code: "", full_name: "", email: "", designation: "", department_id: "", manager_id: "", status: "ACTIVE" };
@@ -7,6 +8,9 @@ const emptyDepartment = { name: "", description: "" };
 const emptyProject = { name: "", code: "", description: "", department_id: "" };
 
 export default function DirectoryPanel({ isAdmin }) {
+  const { user: me } = useAuth();
+  const isSuperAdmin = me?.role === "SUPER_ADMIN";
+  const [showDeactivated, setShowDeactivated] = useState(false);
   const [tab, setTab] = useState("employees");
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -35,13 +39,13 @@ export default function DirectoryPanel({ isAdmin }) {
     setError("");
     try {
       const [e, d, p] = await Promise.all([
-        api("/employees", { params: { page: 1, page_size: 200, q: query || undefined } }),
+        api("/employees", { params: { page: 1, page_size: 200, q: query || undefined, deactivated: showDeactivated ? true : undefined } }),
         api("/departments", { params: { page: 1, page_size: 200, q: query || undefined } }),
         api("/projects", { params: { page: 1, page_size: 200, q: query || undefined } }),
       ]);
       setEmployees(e.items || []); setDepartments(d.items || []); setProjects(p.items || []);
     } catch (e) { setError(e.message); }
-  }, [query]);
+  }, [query, showDeactivated]);
   useEffect(() => { load(); }, [load]);
 
   function startCreate() {
@@ -93,6 +97,15 @@ export default function DirectoryPanel({ isAdmin }) {
       const path = kind === "employee" ? `/employees/${item.id}` : kind === "department" ? `/departments/${item.id}` : `/projects/${item.id}`;
       await api(path, { method: "DELETE" }); setMessage(`${kind[0].toUpperCase()}${kind.slice(1)} deleted.`); await load();
     } catch (e) { setError(e.message); }
+  }
+
+  async function purgeEmployee(e) {
+    if (!window.confirm(`Permanently delete ${e.full_name} (${e.employee_code})? Their assignment history, voice profile, email logs and meeting attendance are removed and the code and email become free again. This cannot be undone.`)) return;
+    setError(""); setMessage("");
+    try {
+      await api(`/employees/${e.id}/permanent`, { method: "DELETE" });
+      setMessage(`${e.full_name} was permanently deleted.`); await load();
+    } catch (err) { setError(err.message); }
   }
 
   async function previewImport(dryRun) {
@@ -177,7 +190,7 @@ export default function DirectoryPanel({ isAdmin }) {
 
       {tab === "employees" && <>
         {isAdmin && <div className="form-panel csv-import"><div><span className="label">Bulk employee import</span><p className="muted">CSV columns: employee_code, full_name, email, department, designation, manager_email. Validate first, then apply.</p></div><input type="file" accept=".csv,text/csv" onChange={(e) => { setFile(e.target.files?.[0] || null); setImportPreview(null); }}/><div className="action-row"><button className="small-action" disabled={!file || busy} onClick={() => previewImport(true)}>Validate CSV</button><button className="small-action" disabled={!file || busy || !importPreview?.dry_run || importPreview?.errors?.length > 0} onClick={() => previewImport(false)}>Apply import</button></div>{importPreview && <div className="import-result"><strong>{importPreview.created} to create · {importPreview.updated} to update · {importPreview.skipped} skipped</strong>{importPreview.errors?.map((x) => <p className="form-error" key={`${x.row}-${x.error}`}>Row {x.row}: {x.error}</p>)}</div>}</div>}
-        <div className="rows">{employees.map((e) => <article className="data-row directory-row" key={e.id}><div className="directory-row__main"><strong>{e.full_name}</strong><p className="muted">{e.employee_code} · {e.email}</p><small>{e.designation || "No designation"} · {departments.find((d) => d.id === e.department_id)?.name || "No department"} · {e.status}</small>{expandedEmployee === e.id && <div className="history-inline"><span className="label">Assignment history</span>{employeeHistory?.items?.map((h, i) => <small key={i}>{h.task_title || "Task"} · {h.assigned_at ? new Date(h.assigned_at).toLocaleDateString("en-IN") : "Date unavailable"} · {h.is_current ? "Current" : "Past"}</small>)}{employeeHistory && employeeHistory.items?.length === 0 && <small className="muted">No assignment history.</small>}</div>}</div><div className="row-actions"><button className="text-button" onClick={() => showHistory(e)}>{expandedEmployee === e.id ? "Hide history" : "Assignments"}</button>{isAdmin && <><button className="text-button" onClick={() => loadVoiceProfile(e.id)}>Voice profile</button><button className="text-button" onClick={() => startEdit("employee", e)}>Edit</button><button className="text-button danger-link" onClick={() => remove("employee", e)}>Delete</button></>}</div></article>)}{employees.length === 0 && <p className="empty">No employee records found.</p>}</div>
+        {isSuperAdmin && <label className="check-field"><input type="checkbox" checked={showDeactivated} onChange={(e) => setShowDeactivated(e.target.checked)}/>Show deactivated employees (deleted records that still reserve their code and email)</label>}<div className="rows">{employees.map((e) => <article className="data-row directory-row" key={e.id}><div className="directory-row__main"><strong>{e.full_name}</strong><p className="muted">{e.employee_code} · {e.email}</p><small>{e.designation || "No designation"} · {departments.find((d) => d.id === e.department_id)?.name || "No department"} · {e.status}</small>{expandedEmployee === e.id && <div className="history-inline"><span className="label">Assignment history</span>{employeeHistory?.items?.map((h, i) => <small key={i}>{h.task_title || "Task"} · {h.assigned_at ? new Date(h.assigned_at).toLocaleDateString("en-IN") : "Date unavailable"} · {h.is_current ? "Current" : "Past"}</small>)}{employeeHistory && employeeHistory.items?.length === 0 && <small className="muted">No assignment history.</small>}</div>}</div><div className="row-actions">{!showDeactivated && <button className="text-button" onClick={() => showHistory(e)}>{expandedEmployee === e.id ? "Hide history" : "Assignments"}</button>}{showDeactivated ? (isSuperAdmin && <button className="text-button danger-link" onClick={() => purgeEmployee(e)}>Delete permanently</button>) : isAdmin && <><button className="text-button" onClick={() => loadVoiceProfile(e.id)}>Voice profile</button><button className="text-button" onClick={() => startEdit("employee", e)}>Edit</button><button className="text-button danger-link" onClick={() => remove("employee", e)}>Delete</button></>}</div></article>)}{employees.length === 0 && <p className="empty">{showDeactivated ? "No deactivated employee records." : "No employee records found."}</p>}</div>
       </>}
       {voiceEmployee && isAdmin && <section className="manage-panel voice-admin-panel"><div className="list-head"><span className="label">Employee voice profile</span><button className="text-button" onClick={() => { setVoiceEmployee(""); setVoiceStatus(null); }}>Close</button></div>
         {voiceStatus ? <><p>{voiceStatus.consent_given ? "Consent granted" : "Consent not granted"} · {voiceStatus.enrolled ? "Profile enrolled" : "Not enrolled"} · Sample stored: {voiceStatus.sample_stored ? "Yes" : "No"}</p><p className="muted">{voiceStatus.message}</p>{voiceStatus.consent_given && <><form className="inline-form" onSubmit={uploadVoiceSample}><label className="field"><span className="label">Upload sample with the employee’s consent</span><input type="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg" required onChange={(e) => setVoiceFile(e.target.files?.[0] || null)} /></label><button className="small-action" disabled={voiceBusy || !voiceFile}>Upload sample</button></form><button className="small-action" disabled={voiceBusy || !voiceStatus.sample_stored} onClick={rebuildVoiceProfile}>Rebuild from stored sample</button></>}</> : <p className="muted">Loading profile…</p>}

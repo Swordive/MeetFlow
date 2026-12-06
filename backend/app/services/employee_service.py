@@ -1,12 +1,15 @@
 import datetime as dt
 import uuid
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Department, Employee, Project, ProjectMember, User
-from app.models.enums import EmployeeStatus
+from app.models import (
+    Department, EmailLog, Employee, MeetingParticipant, MeetingTrack, Project, ProjectMember, ReminderLog,
+    RoomParticipant, TaskAssignment, TaskEscalationLog, User,
+)
+from app.models.enums import EmployeeStatus, Role
 from app.schemas.employee import EmployeeCreate, EmployeeUpdate
 from app.services.audit_service import audit
 from app.services.auth_service import normalise_email, revoke_all_sessions
@@ -57,8 +60,9 @@ async def list_employees(
     department_id: uuid.UUID | None,
     project_id: uuid.UUID | None,
     status: EmployeeStatus | None,
+    deactivated: bool = False,
 ) -> tuple[list[Employee], int]:
-    stmt = select(Employee).where(Employee.deleted_at.is_(None))
+    stmt = select(Employee).where(Employee.deleted_at.is_not(None) if deactivated else Employee.deleted_at.is_(None))
     if q:
         stmt = stmt.where(
             Employee.full_name.icontains(q, autoescape=True)
@@ -165,3 +169,67 @@ async def employee_projects(db: AsyncSession, employee_id: uuid.UUID) -> list[Pr
         .order_by(Project.name)
     )
     return list((await db.execute(stmt)).scalars().all())
+
+
+async def purge_employee_record(db: AsyncSession, employee_id: uuid.UUID) -> None:
+    """Hard-delete an employee and everything that depends on them. The caller commits.
+
+    The database does most of the work: the voice profile, project memberships and digest logs CASCADE, while tasks,
+    meetings, transcripts, notifications, manager links and the linked login account are set to NULL. Assignment
+    history has no ON DELETE rule, so it is deleted explicitly (tasks stay, just unassigned).
+    """
+    await db.execute(delete(TaskAssignment).where(TaskAssignment.employee_id == employee_id))
+    await db.execute(delete(Employee).where(Employee.id == employee_id))
+
+
+async def erase_traces(
+    db: AsyncSession, employee_id: uuid.UUID | None, emails: set[str], user_id: uuid.UUID | None = None,
+) -> None:
+    """Remove the places that keep a person's name or e-mail address even after their records are gone.
+
+    Run this BEFORE deleting the employee or user: those deletes set the employee_id / user_id links to NULL, after
+    which the rows could no longer be recognised. The caller commits.
+    Deleted: e-mail logs, escalation logs, reminder logs and meeting attendance rows of the person.
+    Anonymised (rows stay because they belong to the meeting): their name on separate audio tracks and in meeting rooms.
+    Not touched: what was said in transcripts and minutes, task titles, and the meeting audio itself.
+    """
+    lowered = sorted({e.lower() for e in emails if e})
+    email_logs = func.lower(EmailLog.recipient_email).in_(lowered)
+    escalations = func.lower(TaskEscalationLog.recipient_email).in_(lowered)
+    if employee_id is not None:
+        email_logs = email_logs | (EmailLog.employee_id == employee_id)
+        escalations = escalations | (TaskEscalationLog.recipient_employee_id == employee_id)
+        await db.execute(delete(ReminderLog).where(ReminderLog.employee_id == employee_id))
+        await db.execute(delete(MeetingParticipant).where(MeetingParticipant.employee_id == employee_id))
+        await db.execute(update(MeetingTrack).where(MeetingTrack.employee_id == employee_id).values(speaker_name=None))
+    await db.execute(delete(EmailLog).where(email_logs))
+    await db.execute(delete(TaskEscalationLog).where(escalations))
+    in_room = RoomParticipant.user_id == user_id if user_id is not None else None
+    if employee_id is not None:
+        in_room = (RoomParticipant.employee_id == employee_id) if in_room is None else (in_room | (RoomParticipant.employee_id == employee_id))
+    if in_room is not None:
+        await db.execute(update(RoomParticipant).where(in_room).values(display_name="Former participant"))
+
+
+def remove_employee_files(employee_id: uuid.UUID | str) -> None:
+    """Delete the kept voice recording. Call this only after the database commit succeeded."""
+    from app.services import voice_enrollment_service  # imported here to keep this module light
+
+    voice_enrollment_service.delete_stored_sample(employee_id)
+
+
+async def purge_employee(db: AsyncSession, actor: User, employee_id: uuid.UUID, ip: str | None) -> None:
+    """Permanently delete a DEACTIVATED employee record, freeing its code and e-mail. Super Administrators only."""
+    if actor.role != Role.SUPER_ADMIN:
+        raise ServiceError(403, "Only a Super Administrator can permanently delete employee records.")
+    emp = await db.get(Employee, employee_id)
+    if emp is None:
+        raise ServiceError(404, "Employee not found.")
+    if emp.deleted_at is None:
+        raise ServiceError(409, "Delete (deactivate) the employee first, then delete the deactivated record permanently.")
+    # The audit entry deliberately records no name, code or e-mail: only an opaque id.
+    await audit(db, "employee.permanently_deleted", actor_id=actor.id, entity_type="employee", entity_id=emp.id, ip=ip)
+    await erase_traces(db, emp.id, {emp.email})
+    await purge_employee_record(db, emp.id)
+    await db.commit()
+    remove_employee_files(employee_id)

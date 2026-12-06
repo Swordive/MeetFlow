@@ -27,12 +27,15 @@ export default function AccountsPanel() {
     finally { setBusy(""); }
   }
 
-  async function deletePermanently(u) {
-    if (!window.confirm(`Permanently delete ${u.email}? This removes the account for good and cannot be undone.`)) return;
+  async function deletePermanently(u, erase) {
+    const question = erase
+      ? `Erase ${u.email} completely?\n\nThis deletes the login account AND the linked employee record (so the employee code and email are free again), plus assignment history, voice profile, email logs and meeting attendance. Meeting transcripts, task titles and meeting audio are not rewritten. This cannot be undone.`
+      : `Permanently delete the login account ${u.email}?\n\nThe employee record (code, email, history) stays in the directory. This cannot be undone.`;
+    if (!window.confirm(question)) return;
     setBusy(u.id); setError(""); setNotice("");
     try {
-      await api(`/users/${u.id}/permanent`, { method: "DELETE" });
-      setNotice(`${u.email} was permanently deleted.`);
+      await api(`/users/${u.id}/permanent`, { method: "DELETE", params: erase ? { erase: true } : undefined });
+      setNotice(erase ? `${u.email} was erased completely.` : `The account ${u.email} was permanently deleted.`);
       await load();
     } catch (e) { setError(e.message); }
     finally { setBusy(""); }
@@ -48,7 +51,10 @@ export default function AccountsPanel() {
       <div className="account-controls">
         <label className="field"><span className="label">Role</span><select value={u.role} disabled={busy === u.id} onChange={(e) => update(u.id, "role", { role: e.target.value })}>{ROLES.map((r) => <option key={r}>{r}</option>)}</select></label>
         <label className="check-field"><input type="checkbox" checked={u.is_active} disabled={busy === u.id} onChange={(e) => update(u.id, "active", { is_active: e.target.checked })}/>{u.is_active ? "Active" : "Disabled"}</label>
-        {isSuperAdmin && !u.is_active && u.id !== me?.id && <button className="text-button danger-link" disabled={busy === u.id} onClick={() => deletePermanently(u)}>{busy === u.id ? "Deleting…" : "Delete permanently"}</button>}
+        {isSuperAdmin && !u.is_active && u.id !== me?.id && <>
+          <button className="text-button danger-link" disabled={busy === u.id} onClick={() => deletePermanently(u, false)}>{busy === u.id ? "Deleting…" : "Delete account"}</button>
+          <button className="text-button danger-link" disabled={busy === u.id} onClick={() => deletePermanently(u, true)}>Erase completely</button>
+        </>}
       </div>
     </article>)}{visible.length === 0 && <p className="empty">{disabledOnly ? "No disabled accounts found." : "No accounts found."}</p>}</div>
   </div>;

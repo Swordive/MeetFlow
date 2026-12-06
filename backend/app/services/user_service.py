@@ -4,7 +4,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.dependencies import ROLE_RANK
-from app.models import User
+from app.models import Employee, User
 from app.models.enums import Role
 from app.services.audit_service import audit
 from app.services.auth_service import revoke_all_sessions
@@ -77,11 +77,17 @@ async def set_active(db: AsyncSession, actor: User, user_id: uuid.UUID, active: 
     return target
 
 
-async def delete_user_permanently(db: AsyncSession, actor: User, user_id: uuid.UUID, ip: str | None) -> None:
+async def delete_user_permanently(
+    db: AsyncSession, actor: User, user_id: uuid.UUID, ip: str | None, erase: bool = False,
+) -> None:
     """Hard-delete a DISABLED user. Super Administrators only.
 
-    All foreign keys to users.id are SET NULL or CASCADE, so created tasks/meetings are kept
-    (creator becomes NULL) while the user's tokens, notifications and live sessions are removed.
+    erase=False: only the login account goes. The employee record (code, e-mail, history) stays in the directory.
+    erase=True ("erase completely"): the person is removed everywhere the app keeps them: the login account, the linked
+    employee record (code and e-mail become free again), assignment history, voice profile and kept voice recording,
+    e-mail / escalation / reminder logs and meeting attendance rows. Their name on audio tracks and in meeting rooms is
+    anonymised, and the audit entry records no name or e-mail. Transcript text, minutes, task titles and the meeting
+    audio itself are not rewritten. Tasks and meetings stay (creator / assignee / organiser become empty).
     """
     if actor.role != Role.SUPER_ADMIN:
         raise ServiceError(403, "Only a Super Administrator can permanently delete users.")
@@ -95,10 +101,19 @@ async def delete_user_permanently(db: AsyncSession, actor: User, user_id: uuid.U
     if target.is_active:
         raise ServiceError(409, "Disable the user before deleting them permanently.")
 
-    # Keep a trace: audit rows authored by the deleted user get actor_user_id = NULL from the DB.
-    await audit(
-        db, "user.permanently_deleted", actor_id=actor.id, entity_type="user", entity_id=target.id, ip=ip,
-        details={"email": target.email, "role": target.role.value},
-    )
+    employee = await db.get(Employee, target.employee_id) if target.employee_id else None
+    # Audit rows authored by the deleted user get actor_user_id = NULL from the DB. When erasing, keep no personal data.
+    details = {"erased": True} if erase else {"email": target.email, "role": target.role.value}
+    await audit(db, "user.permanently_deleted", actor_id=actor.id, entity_type="user", entity_id=target.id, ip=ip, details=details)
+
+    if erase:
+        from app.services import employee_service  # local import avoids a circular import at module load
+
+        emails = {target.email} | ({employee.email} if employee is not None else set())
+        await employee_service.erase_traces(db, employee.id if employee is not None else None, emails, target.id)
     await db.execute(delete(User).where(User.id == target.id))
+    if erase and employee is not None:
+        await employee_service.purge_employee_record(db, employee.id)
     await db.commit()
+    if erase and employee is not None:
+        employee_service.remove_employee_files(employee.id)

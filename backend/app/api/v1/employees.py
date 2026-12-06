@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, Query, Request, UploadFile, status
 from sqlalchemy import select
 
-from app.dependencies import AppSettings, CurrentUser, DbSession, Paging, RequireAdmin, RequireManager
+from app.dependencies import AppSettings, CurrentUser, DbSession, Paging, RequireAdmin, RequireManager, RequireSuperAdmin
 from app.models import Employee, SpeakerProfile
 from app.models.enums import EmployeeStatus
 from app.schemas.common import Page, make_page
@@ -30,9 +30,10 @@ async def list_employees(
     department_id: uuid.UUID | None = None,
     project_id: uuid.UUID | None = None,
     status: EmployeeStatus | None = None,
+    deactivated: Annotated[bool, Query(description="List deactivated (soft-deleted) records instead of live ones")] = False,
 ):
     items, total = await employee_service.list_employees(
-        db, paging.offset, paging.page_size, q, department_id, project_id, status
+        db, paging.offset, paging.page_size, q, department_id, project_id, status, deactivated
     )
     return make_page(EmployeeRead, items, total, paging.page, paging.page_size)
 
@@ -183,6 +184,12 @@ async def update_employee(
 @router.delete("/{employee_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=[RequireAdmin])
 async def delete_employee(employee_id: uuid.UUID, request: Request, db: DbSession, actor: CurrentUser):
     await employee_service.delete_employee(db, actor, employee_id, _ip(request))
+
+
+@router.delete("/{employee_id}/permanent", status_code=status.HTTP_204_NO_CONTENT, dependencies=[RequireSuperAdmin])
+async def delete_employee_permanently(employee_id: uuid.UUID, request: Request, db: DbSession, actor: CurrentUser):
+    """Super Administrators only. Permanently deletes an already-deactivated employee record, freeing its code and e-mail."""
+    await employee_service.purge_employee(db, actor, employee_id, _ip(request))
 
 
 @router.get("/{employee_id}/projects", response_model=list[ProjectRead], dependencies=[RequireManager])
