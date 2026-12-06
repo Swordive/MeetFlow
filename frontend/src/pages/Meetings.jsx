@@ -160,7 +160,7 @@ export function NewMeeting() {
     try {
       const m = await api("/meetings", { method: "POST", body: {
         title, description: description || null, scheduled_start: scheduled ? new Date(scheduled).toISOString() : null,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata", project_id: projectId || null,
+        timezone: (() => { const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return !z || z === "Asia/Calcutta" ? "Asia/Kolkata" : z; })(),
         department_id: departmentId || null, participant_employee_ids: participants,
         guest_names: guests.split(",").map((x) => x.trim()).filter(Boolean), recording_consent_confirmed: doNotProcess ? false : consent,
         do_not_process: doNotProcess, do_not_process_reason: doNotProcess ? privacyReason || null : null,

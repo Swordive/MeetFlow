@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     Department, EmailLog, Employee, MeetingParticipant, MeetingTrack, Project, ProjectMember, ReminderLog,
-    RoomParticipant, TaskAssignment, TaskEscalationLog, User,
+    RoomParticipant, Task, TaskAssignment, TaskEscalationLog, User,
 )
 from app.models.enums import EmployeeStatus, Role
 from app.schemas.employee import EmployeeCreate, EmployeeUpdate
@@ -175,9 +175,17 @@ async def purge_employee_record(db: AsyncSession, employee_id: uuid.UUID) -> Non
     """Hard-delete an employee and everything that depends on them. The caller commits.
 
     The database does most of the work: the voice profile, project memberships and digest logs CASCADE, while tasks,
-    meetings, transcripts, notifications, manager links and the linked login account are set to NULL. Assignment
-    history has no ON DELETE rule, so it is deleted explicitly (tasks stay, just unassigned).
+    meetings, transcripts, notifications, manager links and the linked login account are set to NULL. Tasks assigned
+    to the person are deleted, together with their dependent rows. Assignment history has no ON DELETE rule, so it
+    is deleted explicitly.
     """
+    # Tasks currently assigned to this person are deleted with them (soft-deleted ones too). The 'needs attention'
+    # queue and the analytics are calculated from live task rows, so they update by themselves. Assignment history,
+    # updates, evidence, reminder/escalation logs, notifications and exports of those tasks CASCADE; their e-mail logs
+    # would only be set to NULL, so they are deleted explicitly.
+    doomed = select(Task.id).where(Task.assignee_id == employee_id)
+    await db.execute(delete(EmailLog).where(EmailLog.task_id.in_(doomed)))
+    await db.execute(delete(Task).where(Task.assignee_id == employee_id))
     await db.execute(delete(TaskAssignment).where(TaskAssignment.employee_id == employee_id))
     await db.execute(delete(Employee).where(Employee.id == employee_id))
 

@@ -6,6 +6,7 @@ import LiveAudioCapture from "./LiveAudioCapture";
 import EmployeePicker from "./EmployeePicker";
 
 const stamp = (v) => v ? new Date(v).toLocaleString("en-IN") : "—";
+const toLocalInput = (v) => { if (!v) return ""; const d = new Date(v); const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
 export default function MeetingActions({ meeting, onRefresh }) {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -26,6 +27,7 @@ export default function MeetingActions({ meeting, onRefresh }) {
   const [calendarId, setCalendarId] = useState("");
   const [manualCalendarId, setManualCalendarId] = useState("");
   const [conflict, setConflict] = useState(null);
+  const [when, setWhen] = useState(toLocalInput(meeting.scheduled_start));
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState("");
@@ -83,6 +85,11 @@ export default function MeetingActions({ meeting, onRefresh }) {
     const out = await run("calendar", () => api(`/calendar/meetings/${id}/sync`, { method: "POST", body: { connection_id: connectionId, allow_conflicts: allowConflicts } }), "Calendar sync completed.");
     if (out?.status === "CONFLICT") setConflict(out); else setConflict(null);
   }
+  async function reschedule(e) {
+    e.preventDefault();
+    if (!when) { setError("Choose a new date and time."); return; }
+    await run("reschedule", () => api(`/meetings/${id}/schedule`, { method: "PATCH", body: { scheduled_start: new Date(when).toISOString() } }), "Meeting rescheduled. Invited employees have been notified.");
+  }
   async function deleteMeeting() {
     if (!window.confirm("Delete this meeting and its related meeting data? This action cannot be undone.")) return;
     setBusy("delete"); setError("");
@@ -94,6 +101,7 @@ export default function MeetingActions({ meeting, onRefresh }) {
     {error && <p className="form-error" role="alert">{error}</p>}{message && <p className="success-note">{message}</p>}
     <section className="manage-panel consent-panel"><div><span className="label">Recording consent</span><p className="muted">{meeting.recording_consent_confirmed ? `Consent confirmed${meeting.recording_consent_at ? ` · ${stamp(meeting.recording_consent_at)}` : ""}.` : "Recording and processing require confirmation that all participants have been informed and agreed."}</p></div>{canManage && !meeting.recording_consent_confirmed && <button className="small-action" disabled={!!busy} onClick={confirmRecordingConsent}>Confirm participant consent</button>}</section>
     <div className="action-row"><button className="small-action" onClick={() => downloadFile(`/meetings/${id}/calendar.ics`, "meeting.ics").catch((e) => setError(e.message))}>Download calendar invite (.ics)</button>{canManage && <button className="small-action danger-action" onClick={deleteMeeting} disabled={!!busy}>Delete meeting</button>}</div>
+    {canManage && <section className="manage-panel"><span className="label">Reschedule</span><form className="inline-form" onSubmit={reschedule}><label className="field"><span className="label">New date and time</span><input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label><button className="small-action" disabled={busy === "reschedule"}>Reschedule meeting</button></form><p className="muted">Invited employees with an account get a notification with the new time. If you synced this meeting to an external calendar, sync it again afterwards.</p></section>}
     {canManage && <div className="two-panels">
       <section className="manage-panel"><span className="label">Participants</span><form className="inline-form" onSubmit={saveParticipants}><EmployeePicker employees={employees} value={selected} onChange={setSelected} hint="Select the people who should be included in this meeting." /><label className="field"><span className="label">Guest names (comma-separated)</span><input value={guests} onChange={(e) => setGuests(e.target.value)} placeholder="External attendees"/></label><button className="small-action" disabled={busy === "participants"}>Save participants</button></form><p className="muted">Current participants: {meeting.participants?.length || 0}. Participant changes affect future visibility and meeting invites.</p></section>
       <section className="manage-panel"><span className="label">Privacy control</span><p className="muted">When enabled, MeetFlow refuses uploads, live recording and processing for this meeting. Existing audio can optionally be deleted.</p><label className="field"><span className="label">Reason</span><input maxLength="500" value={reason} onChange={(e) => setReason(e.target.value)}/></label>{!meeting.do_not_process && <label className="check-field"><input type="checkbox" checked={deleteAudio} onChange={(e) => setDeleteAudio(e.target.checked)}/> Permanently delete stored recording too</label>}<button className={`small-action ${meeting.do_not_process ? "" : "danger-action"}`} onClick={savePrivacy} disabled={busy === "privacy"}>{meeting.do_not_process ? "Allow processing again" : "Enable do-not-process"}</button><p className="muted">Current state: {meeting.do_not_process ? "Restricted" : "Processing allowed"}</p></section>

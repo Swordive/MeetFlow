@@ -6,17 +6,17 @@ from collections.abc import AsyncIterator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import UploadFile
-from sqlalchemy import and_, false, func, or_, select, true, update
+from sqlalchemy import and_, delete, false, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.dependencies import ROLE_RANK
 from app.models import (
-    AudioFile, Department, Employee, Meeting, MeetingDecision, MeetingParticipant, MeetingTrack, Project, Task, TranscriptSegment, User,
+    AudioFile, Department, Employee, Meeting, MeetingDecision, MeetingParticipant, MeetingTrack, Notification, Project, Task, TranscriptSegment, User,
 )
 from app.models.enums import EmployeeStatus, NotificationType, ProcessingStatus, Role, TaskStatus
-from app.schemas.meeting import MeetingCreate, ParticipantsReplace, ProcessRequest
+from app.schemas.meeting import MeetingCreate, MeetingReschedule, ParticipantsReplace, ProcessRequest
 from app.schemas.stage8 import DoNotProcessRequest
 from app.schemas.transcript import SpeakerCorrection, SpeakerRead
 from app.services import audio_service
@@ -190,6 +190,41 @@ def _participant_rows(meeting_id: uuid.UUID, employee_ids: list[uuid.UUID], gues
     return rows
 
 
+def _when_text(meeting: Meeting) -> str:
+    if meeting.scheduled_start is None:
+        return ""
+    try:
+        local = meeting.scheduled_start.astimezone(ZoneInfo(meeting.timezone))
+        return f"{local:%d %b %Y, %H:%M} ({meeting.timezone})"
+    except (ZoneInfoNotFoundError, ValueError, TypeError):
+        return f"{meeting.scheduled_start:%d %b %Y, %H:%M} UTC"
+
+
+async def _notify_invited(db: AsyncSession, meeting: Meeting, employee_ids: list[uuid.UUID], rescheduled: bool = False) -> None:
+    """In-app 'Meeting scheduled / rescheduled' notification for each invited employee who has an active login account,
+    including the person who scheduled it. A reschedule replaces the earlier scheduled/rescheduled notification of
+    that meeting, so each person has one up-to-date, unread notification instead of a pile of old ones."""
+    ids = list({e for e in employee_ids if e})
+    if not ids:
+        return
+    user_ids = (await db.execute(select(User.id).where(
+        User.employee_id.in_(ids), User.deleted_at.is_(None), User.is_active.is_(True)))).scalars().all()
+    if not user_ids:
+        return
+    if rescheduled:
+        await db.execute(delete(Notification).where(
+            Notification.meeting_id == meeting.id, Notification.user_id.in_(user_ids),
+            or_(Notification.title.startswith("Meeting scheduled:"), Notification.title.startswith("Meeting rescheduled:"))))
+    when = _when_text(meeting)
+    if when:
+        body = f"New time: {when}." if rescheduled else f"Scheduled for {when}."
+    else:
+        body = "The meeting time has changed." if rescheduled else "You have been added as a participant."
+    title = f"Meeting {'rescheduled' if rescheduled else 'scheduled'}: {meeting.title}"
+    for user_id in user_ids:
+        await notify(db, user_id, NotificationType.SYSTEM, title, body, meeting_id=meeting.id)
+
+
 async def create_meeting(db: AsyncSession, settings: Settings, user: User, data: MeetingCreate, ip: str | None) -> Meeting:
     tz = _check_timezone(data.timezone, settings)
     if data.project_id is not None:
@@ -214,6 +249,7 @@ async def create_meeting(db: AsyncSession, settings: Settings, user: User, data:
     db.add(meeting)
     await db.flush()
     db.add_all(_participant_rows(meeting.id, employee_ids, data.guest_names))
+    await _notify_invited(db, meeting, employee_ids)
     await audit(db, "meeting.created", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
                 details={"consent": data.recording_consent_confirmed, "do_not_process": data.do_not_process})
     await db.commit()
@@ -276,11 +312,13 @@ async def replace_participants(
     meeting = await get_managed_meeting(db, user, meeting_id)
     ids = await _validated_employee_ids(db, data.employee_ids)
     existing = (await db.execute(select(MeetingParticipant).where(MeetingParticipant.meeting_id == meeting.id))).scalars().all()
+    already = {row.employee_id for row in existing if row.employee_id}
     for row in existing:
         await db.delete(row)
     await db.flush()
     rows = _participant_rows(meeting.id, ids, data.guest_names)
     db.add_all(rows)
+    await _notify_invited(db, meeting, [e for e in ids if e not in already])
     await audit(db, "meeting.participants_replaced", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
                 details={"employees": len(ids), "guests": len(data.guest_names)})
     await db.commit()
@@ -297,6 +335,26 @@ async def confirm_consent(db: AsyncSession, user: User, meeting_id: uuid.UUID, i
     return meeting
 
 
+async def reschedule_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID, data: MeetingReschedule, ip: str | None) -> Meeting:
+    meeting = await get_managed_meeting(db, user, meeting_id)
+    if meeting.status in IN_PROGRESS:
+        raise ServiceError(409, "This meeting is being processed. Try again when it finishes.")
+    if meeting.room_state == "OPEN":
+        raise ServiceError(409, "The meeting room is open right now. Rescheduling is possible once it has ended.")
+    old = meeting.scheduled_start
+    if data.timezone:
+        meeting.timezone = _check_timezone(data.timezone, get_settings())
+    meeting.scheduled_start = data.scheduled_start
+    employee_ids = (await db.execute(select(MeetingParticipant.employee_id).where(
+        MeetingParticipant.meeting_id == meeting.id, MeetingParticipant.employee_id.is_not(None)))).scalars().all()
+    await _notify_invited(db, meeting, list(employee_ids), rescheduled=True)
+    await audit(db, "meeting.rescheduled", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip,
+                details={"from": old.isoformat() if old else None, "to": data.scheduled_start.isoformat()})
+    await db.commit()
+    await db.refresh(meeting)
+    return meeting
+
+
 async def delete_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID, ip: str | None) -> None:
     if not _is_admin(user):
         raise ServiceError(403, "Only administrators can delete meetings.")
@@ -304,6 +362,9 @@ async def delete_meeting(db: AsyncSession, user: User, meeting_id: uuid.UUID, ip
     if meeting.status in IN_PROGRESS:
         raise ServiceError(409, "This meeting is being processed. Try again when it finishes.")
     meeting.deleted_at = _now()
+    # The meeting is only soft-deleted, so the database never cascades: remove the meeting's own notifications here
+    # ("Meeting scheduled / rescheduled / started ..."). Notifications about tasks carry a task_id and are left alone.
+    await db.execute(delete(Notification).where(Notification.meeting_id == meeting.id, Notification.task_id.is_(None)))
     await audit(db, "meeting.deleted", actor_id=user.id, entity_type="meeting", entity_id=meeting.id, ip=ip)
     await db.commit()
 

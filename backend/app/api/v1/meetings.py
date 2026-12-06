@@ -11,7 +11,7 @@ from app.models.enums import DecisionKind, DocumentFormat, ProcessingStatus
 from app.schemas.common import Page, make_page
 from app.schemas.analysis_feedback import AnalysisFeedbackCreate, AnalysisFeedbackRead
 from app.schemas.meeting import (
-    AudioFileRead, MeetingCreate, MeetingDetail, MeetingListRead, MeetingRead, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
+    AudioFileRead, MeetingCreate, MeetingDetail, MeetingListRead, MeetingRead, MeetingReschedule, MeetingStatusRead, ParticipantRead, ParticipantsReplace,
     ProcessAccepted, ProcessRequest,
 )
 from app.schemas.outputs import (
@@ -76,6 +76,12 @@ async def get_meeting(meeting_id: uuid.UUID, db: DbSession, user: CurrentUser):
 @router.delete("/{meeting_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_meeting(meeting_id: uuid.UUID, request: Request, db: DbSession, user: CurrentUser):
     await meeting_service.delete_meeting(db, user, meeting_id, _ip(request))
+
+
+@router.patch("/{meeting_id}/schedule", response_model=MeetingRead)
+async def reschedule_meeting(meeting_id: uuid.UUID, body: MeetingReschedule, request: Request, db: DbSession, user: CurrentUser):
+    """Change the start time. Invited employees with an account are notified of the new time."""
+    return await meeting_service.reschedule_meeting(db, user, meeting_id, body, _ip(request))
 
 
 @router.put("/{meeting_id}/participants", response_model=list[ParticipantRead])

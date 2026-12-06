@@ -22,6 +22,11 @@ class MeetingCreate(BaseModel):
     do_not_process_reason: str | None = Field(default=None, max_length=500)
 
 
+class MeetingReschedule(BaseModel):
+    scheduled_start: dt.datetime = Field(description="New start time (ISO 8601, with timezone)")
+    timezone: str | None = Field(default=None, max_length=64, description="Optional; the meeting keeps its current timezone if omitted")
+
+
 class MeetingRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
