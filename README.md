@@ -1,27 +1,194 @@
 # MeetFlow
 
-Turns a recorded meeting into documentation and tracked work, *from conversation to execution*. A meeting is recorded or uploaded, transcribed, split by speaker, matched to employees, analysed, summarised into Minutes of Meeting, and turned into tasks that are emailed to the right people and followed up with reminders.
+**From conversation to execution.** MeetFlow turns a meeting into documentation and tracked work. A meeting is recorded, uploaded or hosted live, transcribed, split by speaker, matched to employees, analysed and summarised into Minutes of Meeting (MoM). Its action items become tasks that are emailed to the right people, acknowledged, reminded, escalated and optionally exported to Jira, Planner, Slack, Teams and calendars.
 
-The LLM extracts information; the backend decides. Raw model output never directly creates a task or sends an email.
+> **Design principle: the LLM extracts, the backend decides.** Raw model output never creates a task, assigns a person or sends an email. Every claim must cite transcript evidence, is checked a second time by an independent verifier, is validated in code against the employee directory, and can only be *downgraded* by later checks, never upgraded.
 
-Status as of 3 December 2026: **backend implementation complete**. Stages 1–11 are implemented, including all five Stage 10 privacy/security workstreams (10.1–10.5) and all six Stage 11 daily-work integrations (11.1–11.6). This repository contains the backend; the API and Swagger documentation are the current interface, while a separate front end can consume the APIs. Stage-specific implementation notes are kept under `backend/docs/`. Stage 9 added database-backed integration tests ([`backend/docs/TESTING.md`](backend/docs/TESTING.md)), production Docker guidance and rate limiting ([`backend/docs/DEPLOYMENT.md`](backend/docs/DEPLOYMENT.md)), and a one-command demo with a measured-accuracy report (see "Hackathon demo"). Gmail sending and several email-authentication flows have been exercised against a real Gmail account. The backend feature roadmap is closed; no further backend feature stages are planned. Deployment, credential setup, backups and real-provider acceptance remain environment-specific operational responsibilities, not unfinished implementation stages. Every command below is run from `backend/`, and paths such as `app/`, `scripts/` and `docs/` are relative to that directory.
+Status as of 6 December 2026: **full stack implemented**. The FastAPI backend (Stages 1–11) is feature-complete, and this repository now also contains the React front end that consumes it, plus Render deployment configuration. Production hardening, credential setup, backups and real-provider acceptance in your own tenants remain environment-specific operational work (see [Known limits](#known-limits)).
 
+---
 
-## Overview
+## Table of contents
 
-FastAPI + Celery + PostgreSQL + Redis, run with Docker Compose.
+1. [The problem](#the-problem)
+2. [What MeetFlow does](#what-meetflow-does)
+3. [How it works](#how-it-works)
+4. [Architecture](#architecture)
+5. [Technology](#technology)
+6. [Repository layout](#repository-layout)
+7. [Quick start (local)](#quick-start-local)
+8. [One-command hackathon demo](#one-command-hackathon-demo)
+9. [Configuration reference](#configuration-reference)
+10. [Provider setup](#provider-setup): Gemini, GPU speech, email, SSO
+11. [Authentication and accounts](#authentication-and-accounts)
+12. [The processing pipeline](#the-processing-pipeline)
+13. [AI trust model](#ai-trust-model)
+14. [Tasks, delivery and follow-up](#tasks-delivery-and-follow-up)
+15. [Minutes approval and AI revision](#minutes-approval-and-ai-revision)
+16. [Native meeting rooms](#native-meeting-rooms)
+17. [Integrations](#integrations)
+18. [Privacy and security](#privacy-and-security)
+19. [Front end](#front-end)
+20. [API overview](#api-overview)
+21. [Testing](#testing)
+22. [Evaluation and measured results](#evaluation-and-measured-results)
+23. [Deployment](#deployment): Docker production, Render, Windows scripts
+24. [Operations notes](#operations-notes)
+25. [Known limits](#known-limits)
+26. [Documentation index](#documentation-index)
+27. [License](#license)
+
+---
+
+## The problem
+
+Meetings produce decisions and commitments, and most of them are lost. Someone says "Rahul, please confirm the hardware delivery by Thursday", Rahul says "sure", and then:
+
+- nobody writes minutes, or the minutes are late and subjective;
+- the commitment lives only in people's memory, so it is forgotten or remembered differently;
+- two people called Rahul exist, and the wrong one gets blamed;
+- "someone should look into backup power" is mistaken for an assignment;
+- a tentative idea ("I think we should delay testing") is recorded as a decision;
+- follow-up depends on a manager remembering to chase.
+
+Naive AI note-takers make this worse in one specific way: they present confident, fluent output that may contain invented owners, invented deadlines or decisions nobody made, and they act on it. For anything that sends email to real people and assigns work, a plausible-sounding hallucination is not acceptable.
+
+MeetFlow's goal is a meeting assistant that is **useful because it is conservative**: it only acts on what the transcript demonstrably supports, and it hands everything else to a human with the evidence attached.
+
+## What MeetFlow does
+
+| Capability | Summary |
+| --- | --- |
+| **Capture** | Upload a recording, record from the browser microphone over a WebSocket, upload one file per speaker, or host the meeting in MeetFlow's own LiveKit rooms (video, chat, captions, breakouts). |
+| **Transcription** | faster-whisper (local/GPU), OpenAI-compatible Whisper, Google Gemini, or a mock for demos. Hindi–English code-switching and company vocabulary are supported. |
+| **Speaker identity** | pyannote diarization, then matching by self-introduction, consented voice profiles, or known per-speaker tracks. Names are never guessed. |
+| **Analysis** | Evidence-cited extraction of decisions (six kinds), action items, open questions and topics, with chunking for long meetings. |
+| **Independent verification** | A second LLM call checks every item field by field; quotes must be exact substrings of the cited transcript, checked in code. |
+| **Minutes** | Versioned MoM in PDF, DOCX and HTML, behind an approval gate, with an evidence-grounded AI revision loop. |
+| **Task lifecycle** | Assignment email with one-click acknowledgement, state machine, reminders, daily digests, multi-level escalation, history. |
+| **Integrations** | Gmail / Microsoft Graph mail, Slack and Teams webhooks, Jira Cloud and Microsoft Planner export, Google and Outlook calendar sync. |
+| **Search** | Full-text search, a deterministic plain-English "ask" endpoint, a ranked "needs attention" queue and manager analytics. |
+| **Privacy and security** | Argon2, rotating refresh tokens, email-code verification, optional email login approval, TOTP 2FA, hardened SSO (PKCE), AES-256-GCM audio at rest, PII redaction, audit log, rate limiting, account export and anonymising deletion. |
+| **Admin** | Roles, employee directory with CSV import, departments, projects, audit logs, organisation settings, integration management, room health, permanent erasure of disabled users. |
+
+## How it works
+
+```
+ Capture ─► Transcribe ─► Diarize + name speakers ─► Analyse ─► Verify ─► Extract tasks ─► Minutes
+                                                        │          │            │             │
+                                         evidence-cited │  second  │  scored,   │  PENDING →  │ approved before
+                                         JSON, validated│  LLM pass│  banded    │  verified → │ it is distributed
+                                                        ▼          ▼            ▼  ASSIGNED   ▼
+                                                  decisions   field-by-field   email to the     PDF / DOCX / HTML
+                                                  questions   verdicts +       right person,
+                                                  topics      exact quotes     acknowledge,
+                                                                               remind, escalate
+```
+
+1. **Create a meeting** with participants and `recording_consent_confirmed: true`. Without consent, audio is refused.
+2. **Provide audio** by upload, live browser capture, per-speaker tracks or a native room. Duplicate audio is detected by SHA-256.
+3. **Process.** `POST /meetings/{id}/process` queues one Celery job on the `pipeline` queue. It validates and converts audio once (16 kHz mono WAV), then runs the stages in order, each independently retryable and idempotent.
+4. **Analyse.** The LLM returns JSON validated against a Pydantic schema, citing transcript segment numbers. Invalid or invented evidence is dropped; an item left without evidence is discarded.
+5. **Verify.** A separate call re-checks scope, assignee, assigner, assignment kind, acceptance, deadline, priority and evidence. A task is auto-assigned only if `ai_verification_details.assignment_ready` is true.
+6. **Decide in code.** Deadlines are resolved by `deadline_logic.py` against the meeting date and organisation timezone (the model only reports wording like "by Friday"). Identity is resolved against the employee directory. Scores are banded HIGH / MEDIUM / LOW; checks can only downgrade.
+7. **Deliver.** Verified tasks are emailed exactly once. Anything unclear becomes `NEEDS_CLARIFICATION` with a reason, and managers resolve it with the evidence in front of them.
+8. **Follow up.** Reminders, daily digests, escalation, notifications, chat messages, exports and calendar events run on a Celery Beat schedule.
+
+## Architecture
+
+```
+┌──────────────────────┐        ┌──────────────────────────────────────────────┐
+│  React 18 + Vite SPA │ ─────► │ FastAPI  (api/v1: thin routers)              │
+│  (frontend/)         │  REST  │   services/: business rules, verification    │
+│  LiveKit client      │  + WS  │   integrations/: swappable adapters          │
+└──────────┬───────────┘        │   models/: SQLAlchemy 2.0 async, Alembic     │
+           │ media              └───────┬───────────────────┬──────────────────┘
+           ▼                            │                   │
+┌──────────────────────┐        ┌───────▼───────┐   ┌───────▼────────┐
+│ LiveKit server       │        │ PostgreSQL 16 │   │ Redis 7        │
+│  + egress (recording)│        └───────────────┘   │ broker, rate   │
+│  + captions agent    │                            │ limits, OTP,   │
+└──────────────────────┘        ┌───────────────┐   │ login approval,│
+                                │ Celery worker │◄──┤ OAuth state    │
+                                │ queues:       │   └────────────────┘
+                                │ default       │
+                                │ pipeline      │   External providers (all optional / swappable)
+                                │ email         │   LLM · Whisper · pyannote · Gmail · Graph
+                                ├───────────────┤   Slack · Teams · Jira · Planner · Calendars
+                                │ Celery Beat   │
+                                └───────────────┘
+```
+
+- **Layers.** `api/v1` validates and authorises; `services` hold business rules; `integrations` are replaceable adapters; `workers` run every long operation (audio, ASR, diarization, LLM, documents, email) outside request handlers; `models` own the schema, and Alembic owns every change to it.
+- **Conventions.** UUID primary keys, `created_at`/`updated_at` everywhere, soft delete on users, employees, departments, projects, meetings and tasks, enums stored as `VARCHAR` (no `ALTER TYPE`), indexed foreign keys.
+- **Queues.** The worker **must** read three queues: `default,pipeline,email`. Without `pipeline`, processing stays at `QUEUED`; without `email`, assignment emails, digests, escalations, chat delivery and exports never run.
+- **Reliability.** Celery runs with late acknowledgement and reject-on-worker-lost, so every task is idempotent. Safety-net schedules (`email.dispatch_pending`, `system.meeting_queue_watchdog`) recover from lost jobs or a Redis outage.
 
 ## Technology
 
-- **API:** Python 3.12, FastAPI, Pydantic, SQLAlchemy 2.0 (async), Alembic
-- **Data and queues:** PostgreSQL, Redis, Celery (worker plus scheduler)
-- **Speech:** faster-whisper or OpenAI-compatible Whisper; pyannote.audio for diarization; a mock provider for demos
-- **LLM:** any OpenAI-compatible API (currently Google Gemini through its OpenAI-compatible endpoint), or a built-in mock
-- **Security:** Argon2 passwords, JWT access tokens with account-level invalidation, rotating refresh tokens, email verification/reset codes, optional email login approval, TOTP two-factor authentication, hardened Google/Microsoft OAuth (PKCE and single-use state), encrypted OAuth/TOTP credentials, encrypted audio at rest, transcript PII redaction and endpoint rate limiting
+| Area | Choice |
+| --- | --- |
+| API | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.0 (async), Alembic |
+| Data and queues | PostgreSQL 16, Redis 7, Celery (worker plus Beat) |
+| Speech | faster-whisper, OpenAI-compatible Whisper, Google Gemini transcription, pyannote.audio, mock provider |
+| LLM | Any OpenAI-compatible endpoint (currently Google Gemini via its OpenAI-compatible API, `gemini-3.1-flash-lite`) or a built-in mock |
+| Real-time | LiveKit (self-hosted) for rooms, egress for recording, a captions agent, WebSocket events and live audio |
+| Documents | Jinja2 templates, ReportLab (PDF), python-docx (DOCX), HTML |
+| Security | Argon2, PyJWT, Fernet and AES-256-GCM (`cryptography`), TOTP (RFC 6238), PKCE |
+| Front end | React 18, Vite 5, React Router 6, `livekit-client`, `lucide-react` |
+| Infrastructure | Docker Compose (dev, test, prod, GPU), Caddy (TLS proxy), Render blueprint |
 
-## Quick start
+## Repository layout
 
-Run these in cmd from the `backend` folder.
+```
+MeetFlow/
+├── README.md                    this file
+├── LICENSE                      MIT
+├── render.yaml                  Render blueprint (API, Postgres, Redis, static site)
+├── start-meetflow.cmd           Windows: start backend + frontend + dev tunnel
+├── stop-meetflow.cmd            Windows: stop all of the above
+├── backend/
+│   ├── app/
+│   │   ├── api/v1/              HTTP routers (~180 routes)
+│   │   ├── services/            business rules, pipeline, verification, delivery
+│   │   ├── integrations/        LLM, Whisper, pyannote, Gmail, Graph, LiveKit, OAuth
+│   │   ├── models/              SQLAlchemy entities
+│   │   ├── schemas/             Pydantic request/response models
+│   │   ├── workers/             Celery tasks, schedule, captions agent
+│   │   ├── utils/               crypto, storage, rate limits, PII redaction, TOTP, events
+│   │   ├── evaluation/          labelled datasets and scoring code
+│   │   ├── demo/                demo organisation data
+│   │   ├── templates/mom/       minutes templates
+│   │   └── tests/               unit tests; tests/integration for PostgreSQL-backed tests
+│   ├── migrations/versions/     Alembic history (20 migrations)
+│   ├── scripts/                 superuser, seed, demo, evaluation, production check, room bot
+│   ├── docs/                    architecture, deployment, rooms, testing, Stage 6/10/11 guides, Postman
+│   ├── deploy/Caddyfile         TLS proxy for production
+│   ├── docker-compose*.yml      dev, prod, GPU overlay, test
+│   ├── start-render.sh          Render start command
+│   ├── demo.cmd                 one-command demo (Windows)
+│   └── .env.example             every setting, documented
+└── frontend/
+    ├── src/
+    │   ├── pages/               route screens
+    │   ├── components/          layout, management, meeting, room, ui, visual
+    │   ├── context/AuthContext  session, MFA, pending email approval
+    │   ├── api/                 API client and formatters
+    │   └── styles/              tokens, base, layout, animations, polish
+    └── vite.config.js           dev server (port 3000) and /api proxy
+```
+
+---
+
+## Quick start (local)
+
+### Prerequisites
+
+Docker with Compose, Node.js 18+ (20 LTS recommended) and npm. Commands below use Windows `cmd` for the backend as the project does; on macOS/Linux use `cp` instead of `copy`.
+
+### 1. Backend
+
+From `backend/`:
 
 ```cmd
 copy .env.example .env
@@ -30,44 +197,131 @@ docker compose up -d
 docker compose run --rm api python scripts/create_superuser.py you@company.com
 ```
 
-Fill in `JWT_SECRET_KEY` (at least 32 random characters) in `.env` first. The API container runs `alembic upgrade head` on every start, so migrations apply automatically.
+Before the first start, set `JWT_SECRET_KEY` in `.env` (at least 32 random characters). The API container runs `alembic upgrade head` on every start.
 
-- API docs: http://localhost:8001/docs
-- Stop: `docker compose stop` (`docker compose down` removes containers but keeps data)
+- API and Swagger: <http://localhost:8001/docs>
+- Stop: `docker compose stop` (`down` removes containers but keeps data)
 - After changing `requirements.txt` or the Dockerfile: `docker compose up --build -d`
 - After changing `.env`: `docker compose down`, then `docker compose up -d`
-- After editing code under `app/`: `docker compose restart worker scheduler` (the API reloads itself)
-- Never edit a migration that has already run anywhere. Alembic records it as applied and will not run it again, so the database silently keeps the old schema (this caused a 500 on meeting creation once; `st8roomsfix` repairs it). Put every schema change in a new migration.
+- After editing `app/`: `docker compose restart worker scheduler` (the API reloads itself)
+- **Never edit a migration that has already run anywhere.** Alembic records it as applied and will not rerun it, so the schema silently stays old. Put every schema change in a new migration.
 
-The worker must read three queues (`-Q default,pipeline,email`, already set in `docker-compose.yml`). Without `pipeline`, processing stays at QUEUED; without `email`, assignment emails are never sent.
+### 2. Front end
 
-## Hackathon demo (one command, on localhost)
+From `frontend/`:
 
-From the `backend` folder in cmd:
+```bash
+cp .env.example .env     # PowerShell: Copy-Item .env.example .env
+npm install
+npm run dev
+```
+
+Open <http://localhost:3000> and sign in. The dev server proxies `/api` to `VITE_API_PROXY` (default `http://127.0.0.1:8001`; do not add `/api/v1`). For production builds set `VITE_API_URL` to the full API base including `/api/v1`.
+
+### 3. First meeting
+
+1. Log in (`POST /auth/login` or the UI). If TOTP is on, complete the MFA challenge; if login approval is on, press Approve in the email.
+2. Add everyone who will attend, be named or receive tasks under **Manage → Directory** (`POST /employees`, each needs an email address). CSV import is available.
+3. Create a meeting with participants and recording consent.
+4. Upload audio (or record in the browser, or use a room).
+5. Process, then watch status move through `QUEUED → TRANSCRIBING → DIARIZING → ANALYZING → EXTRACTING_TASKS → GENERATING_MOM → COMPLETED`. After a failure, process again to resume; `from_stage` and `force` redo a stage.
+6. Review transcript, speakers, decisions, tasks and minutes. Approve the minutes to distribute them. Settle flagged tasks.
+
+With `MAIL_BACKEND=log`, emails appear in `docker compose logs api` (verification, reset, login approval) and `docker compose logs worker` (assignments, reminders).
+
+## One-command hackathon demo
+
+From `backend/` in `cmd`:
 
 ```cmd
 demo.cmd
 ```
 
-It starts the stack, loads the demo organisation (`scripts/seed_demo.py`), runs the scripted meeting through the real API, worker and database (`scripts/demo_run.py`), checks the result against eight expectations taken from the script, and writes `demo-report.md` (`scripts/demo_report.py`): the live result plus the stored accuracy and verification benchmarks, each with its model and date.
+It starts the stack, seeds a demo organisation (`scripts/seed_demo.py --fresh`), runs a scripted 16-line meeting through the real API, worker and database (`scripts/demo_run.py`), checks the result against eight expectations, and writes `demo-report.md` (`scripts/demo_report.py`) with the live result plus stored benchmark figures.
 
-- For a real result put the Gemini key in `.env` first. With `LLM_PROVIDER=mock` the run works but the report says the output is canned.
-- Login for the API docs (http://localhost:8001/docs): `anita.rao@demo.example.com` / the password at the top of `demo.cmd` (`DEMO_PASSWORD`). Demo logins that already exist keep their old password unless the seed runs with `--reset-passwords` (`@demo.example.com` accounts only); put your own password in `demo.cmd`.
-- `seed_demo.py --fresh` replaces the demo meeting with a new one dated now, so tasks completed in earlier runs and past deadlines do not carry over. `demo.cmd` uses it.
-- A real run took about 3 minutes with the free Gemini key. Show a finished result on stage and keep the live run as the backup.
-- One expectation is worth knowing: "before the end of next week" is deliberately not turned into a date, so that task is held for a manager (owner identified, deadline unresolved) instead of being guessed.
-- To refresh the benchmarks in the report, rerun the evaluation scripts ("How to test the Stage 6 functions", item 8) and replace `accuracy-report-rescored.json` and `verification-field-report-v3.json` in `backend`.
+- Put a Gemini key in `.env` first for a real result. With `LLM_PROVIDER=mock` the run works but the report says the output is canned.
+- Demo login: `anita.rao@demo.example.com` with the `DEMO_PASSWORD` at the top of `demo.cmd`.
+- The scripted meeting deliberately contains two clear assignments, one task nobody took, an ambiguous "Rahul" (two employees share the first name), one confirmed decision, one idea explicitly not decided, and one disagreement. "Before the end of next week" is deliberately *not* turned into a date, so that task is held for a manager rather than guessed.
+- A recorded live run took about 15 seconds on 2 December 2026; an earlier run with a free-tier key took about 3 minutes. Keep a finished result ready on stage and treat the live run as a bonus.
 
-## Production
+---
 
-`docker-compose.prod.yml` runs the stack behind a TLS proxy with migrations as a separate step, health checks, restart policies and no development mounts. Fill in `.env.production.example`, run `scripts/check_production.py`, then follow `docs/DEPLOYMENT.md`. It has not been run on a real server (the demo is localhost), so test it on a spare machine before relying on it.
+## Configuration reference
 
-## Gemini key setup
+All settings live in `backend/.env` (see `.env.example` for every one). The most important:
 
-The analysis and verification steps need an LLM. The free Gemini API key works through Google's OpenAI-compatible endpoint, so no code change is needed, only `.env`.
+### Core and AI
 
-1. Create a key in Google AI Studio (https://aistudio.google.com/apikey).
-2. Put these in `backend/.env`:
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `APP_ENV`, `DEBUG` | `development`, – | `production` enforces strict checks and refuses mock providers |
+| `JWT_SECRET_KEY` | none | **Required.** 32+ random characters |
+| `JWT_ALGORITHM` | `HS256` | Production allows only `HS256`, `HS384`, `HS512` |
+| `LLM_PROVIDER` | `mock` | `mock` or `openai` (any OpenAI-compatible service) |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `LLM_MODEL` | none | Provider credentials, endpoint and model |
+| `LLM_MAX_RETRIES` | 2 | Retries on invalid JSON (exact errors sent back to the model) |
+| `LLM_ANALYSIS_CHUNK_CHARS`, `LLM_ANALYSIS_CHUNK_OVERLAP_SEGMENTS` | 18000, 2 | Analysis window size and overlap for long transcripts |
+| `WHISPER_PROVIDER` | `mock` | `mock`, `faster_whisper`, `openai` or `gemini` |
+| `OPENAI_TRANSCRIPTION_MODEL` | `whisper-1` | Model used by the `openai` and `gemini` transcribers |
+| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE` | `base`, `cpu`, `int8` | Local speech model (GPU: `large-v3-turbo`, `cuda`, `int8_float16`) |
+| `DIARIZATION_PROVIDER` | `mock` | `mock`, `none` or `pyannote` |
+| `PYANNOTE_MODEL`, `PYANNOTE_AUTH_TOKEN`, `HF_TOKEN` | community-1, none, none | Speaker model and Hugging Face token |
+| `SPEAKER_VOICE_THRESHOLD`, `SPEAKER_VOICE_MARGIN` | 0.80, 0.05 | Voice match closeness and lead over the runner-up |
+| `MAX_UPLOAD_MB` | 500 | Upload size limit |
+| `DEFAULT_TIMEZONE` | `Asia/Kolkata` | Fallback organisation timezone |
+
+### Authentication
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `REQUIRE_EMAIL_VERIFICATION` | `true` | Login blocked (403) until the address is verified |
+| `REGISTRATION_REQUIRES_DIRECTORY_MATCH` | `true` | Only people in the employee directory may register |
+| `OTP_TTL_MINUTES`, `OTP_MAX_ATTEMPTS` | 10, 5 | Emailed code lifetime and wrong-try limit |
+| `LOGIN_EMAIL_APPROVAL`, `LOGIN_APPROVAL_TTL_MINUTES`, `PUBLIC_BASE_URL` | `false`, 10, `http://localhost:8001` | Require pressing Approve on an emailed link after the password |
+| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 30 | Access token lifetime (refresh tokens last 14 days, rotated on use) |
+| `TOTP_LOGIN_CHALLENGE_TTL_SECONDS`, `TOTP_LOGIN_CHALLENGE_MAX_ATTEMPTS` | 300, 5 | MFA challenge window and attempts |
+| `GOOGLE_LOGIN_REDIRECT_URI`, `MICROSOFT_LOGIN_REDIRECT_URI`, `OAUTH_LOGIN_ALLOWED_DOMAINS` | empty | SSO callbacks and optional domain allow-list |
+| `MICROSOFT_TENANT_ID` | empty | Must be your own tenant for Microsoft sign-in |
+
+### Delivery, scheduling and integrations
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `MAIL_BACKEND` | `log` | `log`, `gmail` or `microsoft`. Keep exactly one line; with duplicates the later wins |
+| `EMAIL_MAX_ATTEMPTS` | 6 | Delivery attempts per assignment email (delays double) |
+| `REMINDER_MAX_LAG_HOURS` | 12 | A reminder later than this is skipped |
+| `DAILY_DIGEST_ENABLED`, `DAILY_DIGEST_SEND_HOUR`, `DAILY_DIGEST_MAX_ATTEMPTS` | `true`, 9, 3 | Daily digest switch, organisation-local hour, retries |
+| `CHAT_WEBHOOK_MAX_ATTEMPTS`, `CHAT_WEBHOOK_BATCH_SIZE` | 5, 50 | Slack/Teams outbox |
+| `TASK_EXPORT_MAX_ATTEMPTS`, `TASK_EXPORT_BATCH_SIZE` | 3, 20 | Planner/Jira exports |
+| `GOOGLE_CALENDAR_REDIRECT_URI`, `MICROSOFT_CALENDAR_REDIRECT_URI` | empty | Calendar OAuth callbacks (reuse provider client IDs) |
+| `ROOMS_ENABLED` | `false` | Native meeting rooms (needs the `rooms` Compose profile) |
+| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `RATE_LIMIT_HEAVY_PER_MINUTE`, `RATE_LIMIT_UPLOAD_PER_MINUTE`, `RATE_LIMIT_IP_MULTIPLIER` | `true`, 300, 30, 20, 5 | Per-user/per-address limits in Redis; 429 with `Retry-After` |
+
+### Secrets and URLs
+
+| Setting | Effect |
+| --- | --- |
+| `TOKEN_ENCRYPTION_KEY` | Fernet key for stored OAuth tokens, chat webhook URLs, integration credentials and TOTP secrets. Keep stable; a new key makes stored secrets unreadable |
+| `AUDIO_ENCRYPTION_KEY` | Dedicated Fernet key for encrypted audio and voice samples. Back it up separately; losing it makes encrypted audio unrecoverable |
+| `FRONTEND_BASE_URL` | Base of assignment, acknowledgement and guest-invite links |
+| `CORS_ORIGINS` | Allowed front-end origins (must be real HTTPS origins in production) |
+| `COMPOSE_FILE` | GPU: `docker-compose.yml;docker-compose.gpu.yml` (`:` on Linux/macOS) |
+
+Generate a Fernet key with:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+In production the API refuses to start with development values and lists what to fix; `scripts/check_production.py` prints the same list.
+
+---
+
+## Provider setup
+
+### Gemini (LLM and optional transcription)
+
+The free Google AI Studio key works through Google's OpenAI-compatible endpoint, so no code change is needed.
 
 ```
 LLM_PROVIDER=openai
@@ -76,268 +330,19 @@ OPENAI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
 LLM_MODEL=gemini-3.1-flash-lite
 ```
 
-3. Apply it: `docker compose down`, then `docker compose up -d`.
-4. Check it: run a meeting through `/process` (see below) or run the evaluation script. A bad key fails the analysis stage with the provider error recorded on the meeting.
+To use Gemini for transcription as well (no local ML install needed):
 
-Notes:
-
-- `.env` is git-ignored. Never commit it or paste the key into a document or chat.
-- Free keys have rate limits. The evaluation scripts make many calls, so a rate-limit error means waiting and re-running.
-- To go back to the offline demo, set `LLM_PROVIDER=mock`. The mock is refused when `APP_ENV=production`.
-
-## Sending real email (Gmail or Microsoft)
-
-Mail is sent through the Gmail API or Microsoft Graph, as the one account an administrator connects. Until then `MAIL_BACKEND=log` writes every message to the container log: `docker compose logs api` for verification, reset and login-approval emails, and `docker compose logs worker` for assignment and reminder emails. Every message sent for real also logs a line with the recipient and the provider's message id (`sent '...' e-mail to ... (provider message id ...)`), which you can match against the Sent folder of the connected account.
-
-**Gmail**
-
-1. In Google Cloud Console create a project and enable the Gmail API.
-2. Configure the OAuth consent screen. While the app is in Testing, add the sending account as a test user. Google may expire refresh tokens of apps left in Testing after about a week, so publish the app (or reconnect) for lasting use.
-3. Create an OAuth client ID of type Web application and add the redirect URI `http://localhost:8001/api/v1/integrations/gmail/callback`.
-4. Put the values in `.env`: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REDIRECT_URI` (the same URI as in step 3). The app asks only for permission to send mail (`gmail.send`).
-
-**Microsoft**
-
-1. In the Azure portal (Microsoft Entra ID), register an application and add a Web redirect URI `http://localhost:8001/api/v1/integrations/microsoft/callback`.
-2. Under Certificates and secrets create a client secret and copy its value at once.
-3. Under API permissions add the delegated Microsoft Graph permissions `Mail.Send`, `offline_access` and `User.Read`.
-4. Put the values in `.env`: `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID` (shown on the app's Overview page) and `MICROSOFT_REDIRECT_URI`.
-
-**Then, for either**
-
-1. Generate the key that encrypts the stored tokens and set `TOKEN_ENCRYPTION_KEY`:
-   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep it safe: with a different key the stored tokens cannot be read and the account must be connected again.
-2. Set `MAIL_BACKEND=gmail` (or `microsoft`), then `docker compose down` and `docker compose up -d`.
-3. As an administrator, `GET /admin/integrations` should show the provider as configured. Call `POST /admin/integrations/gmail/connect` (or `microsoft`); it returns an `authorization_url`. Open it in a browser signed in as the sending account and approve. The redirect lands on `/api/v1/integrations/{provider}/callback`, which saves the encrypted tokens.
-4. Check it: `POST /admin/integrations/test-email` sends a test message to your own address through the configured provider and says exactly what happened (`ok: true` only when the provider accepted it; otherwise `message` gives the reason, for example no connected account, a rejected authorisation, or a missing `TOKEN_ENCRYPTION_KEY`). Then run a meeting that produces a verified task for an employee with an email address and watch `docker compose logs worker`. A failed delivery is retried up to `EMAIL_MAX_ATTEMPTS` times. If the browser step in item 3 fails, the page now shows the reason in plain words.
-
-Notes: use your real front-end address and the matching redirect URIs when you leave localhost. `.env` is git-ignored; never commit it or paste a secret into a chat or document. Keep exactly one `MAIL_BACKEND` line in `.env`: when a name appears twice, the later line wins. Gmail sending is tested; the Microsoft setup uses the same code path but has not been run against a real account. If a mail seems missing, check the Sent folder of the connected account (and spam) before assuming a fault: a send that Google accepted is logged with its message id.
-
-## Register, verify and reset with email codes
-
-Verification and password-reset emails carry a six-digit code, so everything works without a front end. A code is valid for `OTP_TTL_MINUTES` (10), works once, and is cancelled after `OTP_MAX_ATTEMPTS` (5) wrong tries. Only a keyed hash of it is kept (in Redis). There are no emailed links for these two flows: the code is the only way.
-
-1. `POST /auth/register` with an email from the employee directory and a password of at least 10 characters with a lowercase letter, an uppercase letter and a digit. A verification code is emailed (subject "Your MeetFlow verification code", starting "Welcome to MeetFlow"); there is no separate welcome email.
-2. `POST /auth/verify-email` with `{"email": "...", "code": "123456"}`. Keep the code in quotes so a leading zero survives; spaces or a dash in it are fine.
-3. `POST /auth/login`. Until the address is verified it answers 403.
-4. Lost or expired code: `POST /auth/resend-verification` with the email. It sends a fresh code to any active account, verified or not, and the previous code stops working. It answers the same whether or not the account exists; when no account matches, the reason is written to the server log only.
-5. Password reset: `POST /auth/forgot-password` with the email, then `POST /auth/reset-password` with `{"email": "...", "code": "123456", "new_password": "..."}`. This signs the person out everywhere.
-
-A wrong email, a wrong, expired or already used code, and an unknown email all give the same 400 answer ("That email and code don't match, or the code has expired. Check the email address, then request a new code if needed."), so the endpoints do not reveal which accounts exist. If a code seems to fail straight away, check the email address for a typo first, and use the code from the newest email: each register or resend voids the earlier code.
-
-## Login approval by email link
-
-Optional, off by default. With `LOGIN_EMAIL_APPROVAL=true`, a correct password is not enough: the person must also press Approve on a link sent to their email. Set `PUBLIC_BASE_URL` (default `http://localhost:8001`) to the address the emailed link should open; until there is a front end that is this API.
-
-1. `POST /auth/login` with `{"email", "password"}`. A wrong password still answers 401 and an unverified address 403. A correct password answers **202** with a `login_id` and emails the link (the email shows the IP address and device that asked). With approval off, the same call returns the tokens directly (200).
-2. The person opens the link in the email. It shows an Approve button, and pressing it approves the login. A button is used on purpose: mail scanners open links automatically, and a link that approved on open could be approved by a scanner.
-3. `POST /auth/login/claim` with `{"login_id": "..."}` returns the normal access and refresh tokens. It answers **409** until the link has been approved, **410** when the request expired or was already claimed, and 200 with tokens otherwise.
-
-Notes:
-
-- The link and the login request expire after `LOGIN_APPROVAL_TTL_MINUTES` (10), and each works once. Opening or approving the same link again answers 400. The pending login is kept in Redis, not in the database.
-- A front end shows "check your email" after step 1 and calls `/auth/login/claim` every few seconds by itself, so the person only types their credentials and presses Approve. The claim endpoint has its own limit of 60 requests per minute per IP, separate from the 10 per minute on the other auth endpoints.
-- Refreshing a session (`POST /auth/refresh`) does not need approval. Sign in with Google or Microsoft skips the approval step, because the provider has already verified the person.
-- If the approval email cannot be sent, login answers 503. If mail is broken, nobody can log in while this is on, so set `LOGIN_EMAIL_APPROVAL=false` to get back in. This is also why the first administrator should be able to log in before it is turned on.
-- With `MAIL_BACKEND=log` the link is written to `docker compose logs api`.
-
-**Authorising in Swagger (`/docs`)**
-
-- Approval on: call `POST /auth/login`, press Approve in the email, call `POST /auth/login/claim`, then click Authorize and paste the `access_token` into the **HTTPBearer** box (only the token, without the word Bearer). The page remembers it after a refresh.
-- Approval off: the Authorize dialog also has a password form (email in the "username" box). It calls `POST /auth/token`, which does the same as `/auth/login` but takes a form, and answers 403 while approval is on. Leave `client_id` and `client_secret` empty.
-- The access token lasts `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` (30). Renew it with `POST /auth/refresh` and the `refresh_token` (valid 14 days, replaced on each use). For local testing a longer value such as 1440 in your own `.env` saves repeated logins.
-
-## Sign in with Google or Microsoft
-
-People can register and sign in with a Google or Microsoft account instead of a password. It uses the same Google and Microsoft apps as the mail setup, with separate sign-in redirect URIs. The flow uses OAuth Authorization Code with PKCE (`S256`), a browser-bound nonce cookie, and server-side single-use state with a ten-minute expiry. The provider callback exchanges the code server-side; the front end receives a short-lived one-time exchange code rather than access/refresh tokens in the URL. The ordinary email-and-password registration, verification and password-reset flows remain available.
-
-**Rules**
-
-- An existing user is matched by email address and signed in. A new user is created on first sign-in under the same rules as registration: the address must belong to an active person in the employee directory (while `REGISTRATION_REQUIRES_DIRECTORY_MATCH=true`), and the role is always `EMPLOYEE`. The address counts as verified.
-- Google must report the address as verified. Microsoft sign-in works only when `MICROSOFT_TENANT_ID` is set to your own tenant, because Microsoft does not vouch for addresses on accounts from other tenants. The Microsoft app registration should accept only accounts in your organisation.
-- `OAUTH_LOGIN_ALLOWED_DOMAINS` (for example `acme.com`) limits which email domains may sign in this way.
-- Accounts created this way have no usable password. The person can set one with "forgot password".
-- Email approval of logins does not apply to OAuth sign-in; the provider has already verified the person. If the account has TOTP enabled, however, OAuth exchange returns an MFA challenge and the user must complete it before receiving a session.
-
-**Setup**
-
-1. Google: in the Cloud console, open your OAuth client and add the redirect URI `http://localhost:8001/api/v1/auth/oauth/google/callback`. Basic sign-in scopes (`openid`, `email`, `profile`) need no extra approval. While the app is in Testing, only listed test users can sign in.
-2. Microsoft: in the app registration, under Authentication add the Web redirect URI `http://localhost:8001/api/v1/auth/oauth/microsoft/callback`. Under API permissions make sure the delegated `openid`, `email`, `profile` and `User.Read` permissions are present.
-3. In `.env` set `GOOGLE_LOGIN_REDIRECT_URI` and `MICROSOFT_LOGIN_REDIRECT_URI` to those two addresses exactly, and optionally `OAUTH_LOGIN_ALLOWED_DOMAINS`. Then run `docker compose up -d`.
-
-**How the front end uses it**
-
-1. A "Sign in with Google" button sends the browser to `GET /api/v1/auth/oauth/google/start` (or `microsoft`).
-2. After sign-in the browser lands on `FRONTEND_BASE_URL/auth/callback?code=...`. The code works once and expires after two minutes.
-3. That page calls `POST /api/v1/auth/oauth/exchange` with `{"code": "..."}` and receives the normal access and refresh tokens, so tokens never appear in a URL.
-4. If sign-in fails, the browser shows a short explanation page instead. OAuth state is consumed once. A sign-in already in progress during deployment of the PKCE changes may need to be restarted.
-
-**Testing without a front end**
-
-1. Open `http://localhost:8001/api/v1/auth/oauth/google/start` in a browser and sign in with a directory account.
-2. The browser is sent to `http://localhost:3000/auth/callback?code=...`. That page will not load without a front end, but the address bar holds the code. Copy it.
-3. In Swagger, call `POST /auth/oauth/exchange` with that code within two minutes. You get tokens; click Authorize and call `GET /auth/me` to confirm who you are.
-4. Try the failure cases: an account whose address is not in the directory (403), reusing the same code (400), and opening the callback URL in a different browser (400).
-
-## Key configuration
-
-| Setting | Default | Effect |
-| --- | --- | --- |
-| `LLM_PROVIDER` | `mock` | `mock` or `openai` (any OpenAI-compatible service) |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `LLM_MODEL` | none | Provider credentials, endpoint and model |
-| `LLM_MAX_RETRIES` | 2 | Retries when the model returns invalid JSON (exact errors are sent back) |
-| `LLM_ANALYSIS_CHUNK_CHARS` | 18000 | Approximate size of one analysis window; longer transcripts are split |
-| `LLM_ANALYSIS_CHUNK_OVERLAP_SEGMENTS` | 2 | Segments shared between adjacent windows |
-| `WHISPER_PROVIDER` | `mock` | `mock`, `faster_whisper` or `openai` |
-| `DIARIZATION_PROVIDER` | `mock` | `mock`, `none` or `pyannote` |
-| `WHISPER_MODEL`, `WHISPER_DEVICE`, `WHISPER_COMPUTE_TYPE` | `base`, `cpu`, `int8` | Speech model and where it runs (GPU: `large-v3-turbo`, `cuda`, `float16` or `int8_float16`) |
-| `PYANNOTE_MODEL`, `PYANNOTE_AUTH_TOKEN` | community-1, none | Speaker model and the Hugging Face token it needs (accept the model's terms on huggingface.co first) |
-| `HF_TOKEN` | none | Optional Hugging Face token that makes model downloads faster; the same token value works |
-| `SPEAKER_VOICE_THRESHOLD`, `SPEAKER_VOICE_MARGIN` | 0.80, 0.05 | How close a voice must be to a stored profile, and how far ahead of the runner-up |
-| `GOOGLE_LOGIN_REDIRECT_URI`, `MICROSOFT_LOGIN_REDIRECT_URI`, `OAUTH_LOGIN_ALLOWED_DOMAINS` | empty | Google/Microsoft sign-in callbacks and optional email-domain allow-list; production callbacks must use HTTPS |
-| `TOTP_LOGIN_CHALLENGE_TTL_SECONDS`, `TOTP_LOGIN_CHALLENGE_MAX_ATTEMPTS` | 300, 5 | MFA challenge lifetime and maximum verification attempts |
-| `OTP_TTL_MINUTES`, `OTP_MAX_ATTEMPTS` | 10, 5 | Emailed codes for verification and password reset: how long a code lasts, and how many wrong tries cancel it |
-| `LOGIN_EMAIL_APPROVAL`, `LOGIN_APPROVAL_TTL_MINUTES`, `PUBLIC_BASE_URL` | `false`, 10, `http://localhost:8001` | Every password login must be approved by pressing Approve on an emailed link; how long that link lasts; the address the link opens |
-| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | 30 | Access token lifetime (use a long value such as 1440 locally for Swagger testing) |
-| `DEFAULT_TIMEZONE` | `Asia/Kolkata` | Fallback organisation timezone for scheduled digests and task-reminder/escalation calculations |
-| `ROOMS_ENABLED` | `false` | Turns on the native meeting rooms (see `docs/ROOMS.md`) |
-| `COMPOSE_FILE` | none | On Windows with a GPU: `docker-compose.yml;docker-compose.gpu.yml` (`:` instead of `;` on Linux and macOS) |
-| `RATE_LIMIT_ENABLED`, `RATE_LIMIT_DEFAULT_PER_MINUTE`, `RATE_LIMIT_HEAVY_PER_MINUTE`, `RATE_LIMIT_UPLOAD_PER_MINUTE` | `true`, 300, 30, 20 | Rate limit on every endpoint, per signed-in user or per address; 429 with `Retry-After` when exceeded (see `docs/DEPLOYMENT.md`) |
-| `MAIL_BACKEND` | `log` | `log` writes mail to the container log; `gmail` or `microsoft` sends for real |
-| `EMAIL_MAX_ATTEMPTS` | 6 | Delivery attempts per assignment email |
-| `REMINDER_MAX_LAG_HOURS` | 12 | A reminder later than this is skipped |
-| `TOKEN_ENCRYPTION_KEY` | empty | Fernet key for stored OAuth tokens, chat webhook URLs, external integration credentials and TOTP secrets; keep it stable |
-| `AUDIO_ENCRYPTION_KEY` | empty | Dedicated Fernet key for encrypted application-managed audio and voice samples; required for protected audio writes |
-| `DAILY_DIGEST_ENABLED`, `DAILY_DIGEST_SEND_HOUR`, `DAILY_DIGEST_MAX_ATTEMPTS` | `true`, `9`, `3` | Daily employee digest switch, organisation-local send hour and retry budget |
-| `CHAT_WEBHOOK_MAX_ATTEMPTS`, `CHAT_WEBHOOK_BATCH_SIZE` | `5`, `50` | Slack/Teams outbox retry budget and worker batch size |
-| `TASK_EXPORT_MAX_ATTEMPTS`, `TASK_EXPORT_BATCH_SIZE` | `3`, `20` | Planner/Jira export retry budget and worker batch size |
-| `GOOGLE_CALENDAR_REDIRECT_URI`, `MICROSOFT_CALENDAR_REDIRECT_URI` | empty | Separate Google and Microsoft Calendar OAuth callback URLs; they reuse the existing provider client IDs/secrets |
-
-Real transcription and diarization need a build with `INSTALL_ML=true`. See `.env.example` for every setting.
-
-## Using the API: end-to-end flow
-
-1. Log in with `POST /auth/login`. If TOTP is enabled, complete the returned MFA challenge with `POST /auth/login/2fa` before receiving tokens. With `LOGIN_EMAIL_APPROVAL=true`, password login then requires pressing Approve in the emailed link and calling `POST /auth/login/claim`. Authorise in `/docs` by pasting the `access_token` into the HTTPBearer box (valid 30 minutes; renew with `POST /auth/refresh`), or, while approval is off and TOTP is not pending, with the Authorize password form.
-2. `POST /employees` for everyone who will attend, be named or receive tasks (needs an email address).
-3. `POST /meetings` with participants and `recording_consent_confirmed: true`.
-4. `POST /meetings/{id}/upload-audio` (or stream over the WebSocket).
-5. `POST /meetings/{id}/process` with body `{}`, then poll `GET /meetings/{id}/status` until `COMPLETED`. After a failure call it again to resume; `from_stage` and `force` redo a stage.
-6. Review `/transcript`, `/speakers`, `/decisions`, `/tasks`, `/mom`, `/download?format=pdf`.
-7. Verified tasks are emailed automatically. Settle flagged tasks with `POST /tasks/{id}/resolve`.
-8. With `MAIL_BACKEND=log`, assignment and reminder emails appear in `docker compose logs worker`.
-
-## Run the full test suite
-
-Run this from the `backend/` folder on Windows cmd (or any terminal with Docker Compose):
-
-```cmd
-docker compose -f docker-compose.test.yml run --rm --build tests
+```
+WHISPER_PROVIDER=gemini
+OPENAI_TRANSCRIPTION_MODEL=gemini-3.1-flash-lite
+DIARIZATION_PROVIDER=none
 ```
 
-The test Compose file starts dedicated PostgreSQL and Redis test services (`db-test` and `redis-test`); the suite does not use the development database. The suite includes unit tests and PostgreSQL-backed API/integration tests. The LLM, speech and mail providers are mocked in tests, so the suite verifies application behaviour and integration plumbing, not live provider quality or third-party account permissions. Compose may print an orphan-container warning when the normal development stack is already running; that warning alone does not mean the tests failed.
+The Gemini transcriber uploads a 16 kHz mono WAV through the Files API and requests timed JSON segments. Timestamps are model-estimated and **no confidence score is available** (confidence is `None`), and audio over about 10 minutes is chunked. The upload is deleted after use. Free keys are rate-limited; expect to wait and re-run when evaluating.
 
-When you want to remove the disposable test services and volumes afterwards:
+`.env` is git-ignored. Never commit it or paste keys into a document or chat. `LLM_PROVIDER=mock` returns to the offline demo and is refused when `APP_ENV=production`.
 
-```cmd
-docker compose -f docker-compose.test.yml down -v
-```
-
-For test design and fixture details, see [`backend/docs/TESTING.md`](backend/docs/TESTING.md).
-
-## What Stage 6 added
-
-**Independent verification.** After analysis, a separate LLM call checks each candidate task, decision and open question against the transcript, field by field (scope, assignee, assigner, assignment kind, acceptance, deadline, priority, evidence). Quotes must be exact substrings of the cited segments, checked in code. Verdicts are `VERIFIED`, `NEEDS_REVIEW` or `NOT_CLAIMED`. A task is auto-assigned only when `ai_verification_details.assignment_ready` is true; otherwise it goes to `NEEDS_CLARIFICATION`. Managers can edit and approve flagged tasks; the original AI verdicts are preserved next to the manager's resolution. A narrow code-level scope guard also rejects invented quantities and unsupported procurement actions. Details: `docs/STAGE6_FIELD_LEVEL_VERIFICATION.md`.
-
-**Dispatch gated twice.** Task extraction downgrades unverified tasks, and `assignment_service.dispatch_assignment` independently refuses unverified AI tasks. Manager approval is recorded in `email_logs.manual_approved` and survives retries.
-
-**Long meetings.** Transcripts are split into overlapping, segment-aligned windows. Evidence indices are remapped to the original transcript before results are merged.
-
-**Company vocabulary and Hindi-English speech.** `company_vocabulary` (up to 100 terms, set through `PUT /admin/settings`) is passed to the analysis prompts and to Whisper. Prompts preserve code-switching, and vocabulary hints can never count as evidence.
-
-**ASR confidence.** Whisper confidence is stored per segment, averaged over a task's evidence, and fed into task scoring. Below 0.70 a task cannot be HIGH. This is a heuristic, not a calibrated probability.
-
-**Voice profiles with consent.** `POST /employees/me/voice-profile/consent` opts in; `DELETE /employees/me/voice-profile` revokes and deletes the embedding. Enrolment happens after a clear self-introduction matched to a consenting participant, never from a voice-only guess; Stage 8 adds enrolment from a recorded sample (below).
-
-**Corrections and feedback.** `POST /meetings/{id}/analysis-feedback` stores a `WRONG` flag or a `CORRECTION` (with a corrected value) against one task or decision. `GET /admin/analysis-feedback/summary` counts them, so accuracy can also be measured on real use. Corrections never silently change the transcript or task.
-
-**Evaluation tools.** Labelled datasets live in `app/evaluation/data/`; scripts are in `scripts/`.
-
-**Migrations.** `st6verify20261118` (analysis_feedback table, verification and `asr_confidence` columns, `company_vocabulary`, `email_logs.manual_approved`) and `st6fieldverify20261119` (per-field verification details on tasks and decisions). Existing meetings are not re-analysed; tasks that were still pending verification are marked `NEEDS_REVIEW`.
-
-## How to test the Stage 6 functions
-
-**1. Unit tests**
-
-```cmd
-docker compose exec api pytest -q
-```
-
-Focused run for the verifier, analysis and scoring:
-
-```cmd
-docker compose exec api pytest -q app/tests/test_analysis_verification.py app/tests/test_meeting_analysis.py app/tests/test_verification_evaluation.py app/tests/test_evaluation_scoring.py app/tests/test_employee_matching.py app/tests/test_manager_verification_override.py
-```
-
-**2. Verification gate (needs the Gemini key)**
-
-Run a meeting through `/process`, then `GET /meetings/{id}/tasks`. Check `ai_verification_status` and `ai_verification_details` (per-field statuses, quotes, `assignment_ready`). A task with `assignment_ready: false` must show as `NEEDS_CLARIFICATION` and no email may appear in `docker compose logs worker`. `GET /meetings/{id}/decisions` shows `verification_details` for decisions. Fix a flagged task with `PUT /tasks/{id}` and `POST /tasks/{id}/resolve`, and confirm the email is then sent once.
-
-**3. Long-meeting chunking**
-
-Set `LLM_ANALYSIS_CHUNK_CHARS=1500` in `.env`, restart (`down`, `up -d`), then reprocess a meeting with `POST /meetings/{id}/process` and body `{"from_stage": "ANALYZING", "force": true}`. The result should be the same set of tasks and decisions as before, with no duplicates. Restore the value afterwards.
-
-**4. Company vocabulary**
-
-`PUT /admin/settings` with `{"company_vocabulary": ["Homingo", "PCB", "firmware"]}`, read it back with `GET /admin/settings`, then reprocess a meeting.
-
-**5. ASR confidence**
-
-With a real Whisper provider (`INSTALL_ML=true`), tasks show `asr_confidence`; with the mock provider it is empty. The scoring rule is covered by the unit tests.
-
-**6. Voice-profile consent**
-
-Log in as an employee-linked user, `POST /employees/me/voice-profile/consent` (expect `consent_given: true`), then `DELETE /employees/me/voice-profile` (expect `consent_given: false`, `enrolled: false`). Enrolment itself needs real diarization.
-
-**7. Feedback**
-
-```json
-POST /meetings/{id}/analysis-feedback
-{"target_type": "TASK", "target_id": "<task id>", "feedback_type": "WRONG", "note": "Wrong owner"}
-```
-
-Then, as an administrator, `GET /admin/analysis-feedback/summary` should show the count. A second submission by the same user on the same item replaces the first.
-
-**8. Accuracy and verification benchmarks (needs the Gemini key)**
-
-```cmd
-docker compose exec api python scripts/evaluate_accuracy.py --output /app/accuracy-report.json
-docker compose cp api:/app/accuracy-report.json .\accuracy-report.json
-
-docker compose exec api python scripts/evaluate_verification.py --output /app/verification-report.json
-docker compose cp api:/app/verification-report.json .\verification-report.json
-
-docker compose exec api python scripts/rescore_accuracy_report.py --input /app/accuracy-report.json --output /app/accuracy-report-rescored.json
-```
-
-The rescore script recalculates from stored model output without calling the LLM again. Inspect every false positive and false negative in the reports.
-
-## What Stage 8 added
-
-The plan changed during Stage 8: Zoom, Meet and Teams integration and transcript import were dropped. The application hosts its own meetings and creates the transcripts itself.
-
-**Native meeting rooms.** The backend is the control plane for LiveKit rooms: join tokens, guest invites, a recording notice with stored acceptance times, lock, mute, remove, co-hosts, a waiting room, chat, live captions, breakout rooms, attendance, one-click instant meetings and a health check. When a meeting ends, the recorded microphones are mixed into one recording and handed to the normal pipeline. Full contract, setup and the test bot: `docs/ROOMS.md`. Turn on with `ROOMS_ENABLED=true` and `docker compose --profile rooms up -d --build`, then check `GET /admin/rooms/health`.
-
-**Per-person tracks.** For recordings that already exist one file per person (for example Zoom's per-participant files), `POST /meetings/{id}/upload-tracks` takes many files at once. Each is tied to an employee by an explicit `speaker_names` entry or by the file name; a name is never guessed, so an unclear one is reported as `AMBIGUOUS` or `UNMATCHED` and must be fixed with `PATCH /meetings/{id}/tracks/{track_id}` before processing (or pass `allow_unresolved_tracks`). Each track is transcribed separately, so the speaker is known and no diarization is needed. The same audio cannot be attached twice, extensions must match the real file type, and uploads are all-or-nothing. A track can start late with `offsets`.
-
-**Voice enrolment from a sample.** After an employee consents (`POST /employees/me/voice-profile/consent`), they upload a short recording of only themselves with `POST /employees/me/voice-profile/sample` (admins can do it for an employee who has consented, at `/employees/{id}/voice-profile/sample`). The worker computes the voice vector with the same pyannote model used on meetings and stores it; the recording is kept, one per employee, so the vector can be rebuilt with `POST /employees/me/voice-profile/rebuild`. Revoking consent deletes both. Progress and failure reasons appear at `GET /employees/me/voice-profile`. A stored vector is used for matching only if the current speech model made it; after changing `PYANNOTE_MODEL` the status shows `needs_rebuild` and the pipeline ignores the old vector until it is rebuilt (or replaced after the person's next self-introduction).
-
-**Do not process.** `PUT /meetings/{id}/do-not-process` refuses uploads, live recording and processing for that meeting, can delete the stored audio, and is audited. The pipeline checks it too, so a job queued a moment earlier stops.
-
-**Migrations.** `st8donotprocess`, `st8tracks`, `st8rooms` and `st8roomsfix20261128`. The last one is a repair: it creates any room tables and columns missing from a database that ran an earlier copy of `st8rooms`, and it does nothing on a database that already has them. Keep it.
-
-## Real transcription on a GPU
-
-Set these in `.env`, then run `docker compose up -d --build` (several GB the first time):
+### Real transcription on a GPU
 
 ```
 INSTALL_ML=true
@@ -351,210 +356,325 @@ HF_TOKEN=<same token>
 COMPOSE_FILE=docker-compose.yml;docker-compose.gpu.yml
 ```
 
-- Check the card is visible with `docker compose exec worker nvidia-smi`. On a 6 GB card use `int8_float16`.
-- The Whisper and pyannote models download on the first run, so the first meeting is slow. The progress figure stays at 20 for the whole transcribing stage.
-- `requirements-ml.txt` pins `av>=14,<19`. PyAV 19 removed an argument that faster-whisper still passes, which fails transcription with `TypeError ... 'metadata_errors'`. Lift the pin when faster-whisper supports PyAV 19.
-- Per-person tracks need no diarization. A single mixed recording needs `DIARIZATION_PROVIDER=pyannote` and, to name speakers, introductions or enrolled voice profiles.
-- With real Whisper, tones and beeps contain no speech and fail with "no speech found". Use real or text-to-speech recordings; `scripts/make_test_tracks.py` makes tones and is only for `WHISPER_PROVIDER=mock`.
+Then `docker compose up -d --build` (several GB the first time). Verify with `docker compose exec worker nvidia-smi`. Accept the pyannote model terms on huggingface.co first. On a 6 GB card use `int8_float16`. `requirements-ml.txt` pins `av>=14,<19` because PyAV 19 breaks faster-whisper. With real Whisper, tones and beeps fail with "no speech found"; use real or text-to-speech audio. Per-person tracks need no diarization; a single mixed recording needs pyannote plus introductions or enrolled voice profiles to name speakers.
 
-## How to test the Stage 8 functions
+### Sending real email (Gmail or Microsoft)
 
-Make short speech files first. On Windows, in PowerShell (use `$s.GetInstalledVoices() | % { $_.VoiceInfo.Name }` to list voice names):
+Mail is sent as the one account an administrator connects. Until then `MAIL_BACKEND=log` writes messages to container logs.
 
-```powershell
-Add-Type -AssemblyName System.Speech
-$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$s.SelectVoice("Microsoft David Desktop")
-$s.SetOutputToWaveFile((Join-Path (Get-Location) "priya_sample.wav"))
-$s.Speak("Hello, this is a short voice sample for testing. I am recording this so the system can learn how my voice sounds. The weather today is clear, the project is on schedule, and I will send the testing plan by Friday.")
-$s.Dispose()
-```
+**Gmail:** create a Google Cloud project, enable the Gmail API, configure the consent screen (add the sending account as a test user while in Testing; Testing refresh tokens can expire after about a week), create a Web OAuth client with redirect `http://localhost:8001/api/v1/integrations/gmail/callback`, then set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`. Only `gmail.send` is requested.
 
-Use a different voice and file name per person. Computer voices test the plumbing; do at least one run with real people before trusting accuracy.
+**Microsoft:** register an app in Entra ID with Web redirect `http://localhost:8001/api/v1/integrations/microsoft/callback`, create a client secret, add delegated Graph permissions `Mail.Send`, `offline_access`, `User.Read`, then set `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID`, `MICROSOFT_REDIRECT_URI`.
 
-1. **Tracks.** Create a meeting, `POST /meetings/{id}/consent`, then `upload-tracks` with two differently named files (`Priya Nair.wav`, `Rahul Verma.wav`). `GET /meetings/{id}/tracks` should show `MATCHED`. Also try an unknown file name (`UNMATCHED`, and `/process` refused until fixed), the same file twice (409), and a late joiner with `offsets`. Then `/process` and read `/transcript`: each line should carry the employee of its track.
-2. **Voice enrolment.** As an employee user: consent, upload the sample, and poll `GET /employees/me/voice-profile` until `ENROLLED` with `sample_stored: true`. Call `/rebuild` and confirm it returns to `ENROLLED`. Revoke consent and confirm both the vector and the recording are gone.
-3. **Mixed recording.** With two enrolled voices, add both as participants, upload one recording with both speaking via `upload-audio`, process, then check `/speakers`. Matched lines show `speaker_match_method` of `voice`.
-4. **Do not process.** `PUT /meetings/{id}/do-not-process` with `{"do_not_process": true}`: uploads and `/process` must be refused. Turn it off and confirm they work.
-5. **Rooms.** Enable rooms, check `/admin/rooms/health`, then run `scripts/room_bot.py` with two speech WAVs (16-bit mono PCM; convert with `ffmpeg -i in.m4a -ar 16000 -ac 1 -c:a pcm_s16le out.wav`). After the meeting ends, watch `/meetings/{id}/status` and read the transcript and minutes.
-6. **Analysis.** Put your Gemini key in `.env` (see "Gemini key setup") so tasks, decisions and minutes are real, not the demo output.
+**Then:** set `TOKEN_ENCRYPTION_KEY`, set `MAIL_BACKEND=gmail` (or `microsoft`), restart, and as an administrator call `POST /admin/integrations/gmail/connect`, open the returned `authorization_url` as the sending account and approve. Check with `POST /admin/integrations/test-email`, which reports exactly what happened. Every real send logs the recipient and the provider's message id. Gmail sending has been exercised against a real account; the Microsoft path shares the code but has not been run against a real account.
 
-## What the email work added
+### Sign in with Google or Microsoft
 
-Done and tested against a real Gmail account on 2 December 2026.
+Uses OAuth Authorization Code with PKCE (`S256`), a browser-bound nonce cookie and server-side single-use state (ten-minute expiry, consumed with Redis `GETDEL`). Add the redirect URIs `…/api/v1/auth/oauth/google/callback` and `…/api/v1/auth/oauth/microsoft/callback`, set the two `*_LOGIN_REDIRECT_URI` values, and optionally `OAUTH_LOGIN_ALLOWED_DOMAINS`. The browser lands on `FRONTEND_BASE_URL/auth/callback?code=…`; the page exchanges that one-time two-minute code through `POST /auth/oauth/exchange`, so tokens never appear in a URL.
 
-- **Codes only.** Email verification and password reset use the six-digit code alone. The older emailed-link tokens, the `AUTH_EMAIL_LINKS`, `VERIFICATION_TOKEN_EXPIRE_HOURS` and `PASSWORD_RESET_EXPIRE_MINUTES` settings, and the `user_tokens` table are gone (migration `dropusertokens20261202`). Old lines for those settings in a `.env` are ignored.
-- **Resend works for verified accounts too**, and every mail sent logs its recipient and provider message id; a skipped resend logs the reason.
-- **Login approval by email link** (`LOGIN_EMAIL_APPROVAL`): `POST /auth/login` returns 202, the person presses Approve in the email, `POST /auth/login/claim` returns the tokens. The state lives in Redis (`app/services/login_approval_service.py`; helpers and page text in `login_approval_logic.py`). `/auth/login/claim` has its own limit of 60 requests per minute.
-- **Swagger authorisation.** `POST /auth/token` backs the Authorize password form, the login survives a page refresh, and an HTTPBearer box takes a pasted token.
-- **Clearer code error.** A wrong email, a wrong code and an expired code give one message that names both possibilities, without revealing which accounts exist.
+---
 
-**How to test the email functions** (after `docker compose up -d --build`; the migration runs on start, or `docker compose exec api alembic upgrade head`):
+## Authentication and accounts
 
-1. Codes, with approval off. Register an unverified user and look for `sent 'Your MeetFlow verification code' e-mail to ...` in `docker compose logs api`; the message is in the inbox, spam, or the Sent folder of the connected account. Verify with `{email, code}` (a wrong code answers 400), call `resend-verification` on a verified account and on an unverified one, then run `forgot-password` and `reset-password`.
-2. Swagger. Authorize with the password form, call `GET /auth/me`, refresh the page and confirm you are still authorised.
-3. Approval. Set `LOGIN_EMAIL_APPROVAL=true` and `PUBLIC_BASE_URL` in `.env`, then `docker compose up -d api`. `POST /auth/login` answers 202; `POST /auth/login/claim` answers 409 before approval; open the link and press Approve; claim again for tokens; paste the `access_token` into HTTPBearer and call `GET /auth/me`.
-4. Failure cases: a second claim answers 410, reopening an approved link answers 400, and the Authorize password form answers 403 while approval is on.
+**Roles:** `SUPER_ADMIN`, `ADMIN`, `MANAGER`, `EMPLOYEE` (ranked 4 to 1). The backend is authoritative for every permission; the UI only hides controls.
 
-## Measured results (Gemini 3.1 Flash Lite)
+**Registration and verification.** `POST /auth/register` (email must be in the directory while `REGISTRATION_REQUIRES_DIRECTORY_MATCH=true`; password 10+ characters with lowercase, uppercase and a digit) emails a six-digit code. `POST /auth/verify-email` with `{"email","code"}`. The code works once, lasts `OTP_TTL_MINUTES`, is cancelled after `OTP_MAX_ATTEMPTS` wrong tries, and only a keyed hash is stored (in Redis). Resend and password reset use the same mechanism; reset signs the person out everywhere. Wrong email, wrong code and expired code all return the same 400 so accounts are not revealed.
 
-| Benchmark | Size | Result |
+**Login approval by email link** (`LOGIN_EMAIL_APPROVAL=true`). A correct password returns 202 with a `login_id` and emails a link showing the IP and device. Pressing **Approve** (a button, because mail scanners auto-open links) approves it, and the original browser's `POST /auth/login/claim` then returns tokens (409 until approved, 410 if expired or already claimed). The front end polls the claim endpoint for you. If approval email cannot be sent, login answers 503, so set the flag to `false` to get back in.
+
+**TOTP two-factor.** RFC 6238 (six digits, 30 seconds, one step of tolerance, no replay of a used step). Enrol with current password, enable with the first code, receive ten one-time recovery codes (stored hashed). Login then returns a 202 MFA challenge completed at `POST /auth/login/2fa`. Enabling or disabling revokes existing sessions.
+
+**Swagger authorisation.** Paste the `access_token` into the HTTPBearer box, or use the Authorize password form (`POST /auth/token`) while approval is off.
+
+**Disabled users.** Super Admins can delete a disabled account, or **Erase completely** (login, linked employee record, assignment history, voice profile and recording, email/escalation/reminder logs, attendance rows; names on tracks and rooms are anonymised). Transcript text, task titles and the meeting audio itself are not rewritten. API: `DELETE /users/{id}/permanent[?erase=true]`, `DELETE /employees/{id}/permanent`, `GET /employees?deactivated=true`.
+
+---
+
+## The processing pipeline
+
+`POST /meetings/{id}/process` atomically moves the meeting to `QUEUED` and enqueues one job. Stages run in `pipeline_service.STAGES`:
+
+| Stage | Progress | What happens |
 | --- | --- | --- |
-| Accuracy set, task candidates (rescored with corrected labels) | 3 transcripts, 6 candidates | precision 1.0, recall 1.0 |
-| Accuracy set, decisions | 6 labelled | precision 1.0, recall 0.83, F1 0.91 |
-| Accuracy set, open questions | 2 labelled | precision 1.0, recall 1.0 |
-| Verification benchmark, item level (latest run) | 13 adversarial cases | 6 true positive, 7 true negative, 0 errors |
-| Verification benchmark, field level (latest run) | 75 field checks | 0 errors |
+| `TRANSCRIBING` | 20 | Audio is validated and converted once. Raw ASR text is stored in `original_text` and never edited afterwards. Per-speaker tracks are transcribed separately and merged. |
+| `DIARIZING` | 50 | Speakers are assigned by temporal overlap, then mapped to participants. |
+| `ANALYZING` | 65 | Evidence-cited extraction, chunked for long transcripts. |
+| `EXTRACTING_TASKS` | 80 | Verification, deadline resolution, scoring, banding, task creation, assignment email dispatch. |
+| `GENERATING_MOM` | 90 | Minutes rendered to PDF, DOCX, HTML and queued for approval. |
+| `COMPLETED` | 100 | |
 
-Read these numbers with care:
+Task extraction runs *before* minutes so the minutes can list the tasks.
 
-- The datasets are tiny and synthetic. They are diagnostics, not a production accuracy figure.
-- The task-candidate score of 1.0 follows a label correction (one commitment in the Hinglish transcript had been left out of the labels). The first run scored recall 0.8; after the prompt update the second run found that commitment, which then counted as one invented task (precision 0.83) until the label was corrected and the report rescored.
-- The verification score went from 0.85 (first field run) to 0.92 to 1.0 across three runs, and a scope guard was added in response to a failure seen in that same 13-case set. Treat the latest 1.0 as tuned on its own test set and add held-out cases before quoting it.
-- Verification counts in the accuracy report show workflow coverage, not verifier accuracy.
+**Failure handling.** A stage failure sets `FAILED`, `failed_stage` and `failure_reason` and notifies the creator. That row is the dead-letter record; calling `/process` again resumes from the failed stage and never repeats earlier ones. Transient provider errors retry with backoff inside the stage; permanent ones (corrupt audio, no speech) fail immediately. A watchdog fails jobs stuck in the queue.
 
-## Stage 10: Privacy and security (complete)
+**Speaker identity rules.** Voice similarity must pass `SPEAKER_VOICE_THRESHOLD` *and* beat the runner-up by `SPEAKER_VOICE_MARGIN`. An introduction must match exactly one participant. If methods disagree, or two speakers map to one person, nobody is assigned. Candidates are limited to the meeting's participants. Guests in rooms are never matched to employees.
 
-Stage 10 is implemented across five workstreams. The implementation guides contain the full endpoint contracts, configuration instructions and operational details:
+**Per-person tracks.** `POST /meetings/{id}/upload-tracks` accepts many files. Each is tied to an employee by an explicit `speaker_names` entry or by file name; unclear names are reported as `AMBIGUOUS` or `UNMATCHED` and must be fixed with `PATCH …/tracks/{track_id}` before processing. The same audio cannot be attached twice, extensions must match the real file type, uploads are all-or-nothing, and `offsets` handle late joiners.
 
-- [`docs/STAGE10_1_ACCOUNT_PRIVACY.md`](backend/docs/STAGE10_1_ACCOUNT_PRIVACY.md)
-- [`docs/STAGE10_2_TOTP_2FA.md`](backend/docs/STAGE10_2_TOTP_2FA.md)
-- [`docs/STAGE10_3_ENCRYPTED_AUDIO.md`](backend/docs/STAGE10_3_ENCRYPTED_AUDIO.md)
-- [`docs/STAGE10_4_PII_REDACTION.md`](backend/docs/STAGE10_4_PII_REDACTION.md)
-- [`docs/STAGE10_5_SSO_HARDENING.md`](backend/docs/STAGE10_5_SSO_HARDENING.md)
+**Do not process.** `PUT /meetings/{id}/do-not-process` refuses uploads, live recording and processing, can delete stored audio, is audited, and is re-checked inside the pipeline so a job queued a moment earlier stops.
 
-### 10.1 Account data export and privacy-preserving deletion
+**Real-time updates.** `WS /meetings/{id}/events` streams status; the front end falls back to polling.
 
-- `GET /api/v1/auth/account/export` returns a JSON export containing the authenticated account profile, linked employee-directory record (if any), meetings and tasks directly created by that account, and audit history. Password hashes and authentication tokens are not exported. The export does not package original audio files or every organisation record in which the employee appears.
-- `DELETE /api/v1/auth/account` requires an authenticated session, a login within the preceding ten minutes, and the exact confirmation body `{"confirmation":"DELETE MY ACCOUNT"}`.
-- Deletion follows retention policy **B: anonymise the login account and preserve organisational records**. The login email is replaced by a unique non-routable address, the password is replaced with an unusable random credential, the account is disabled and soft-deleted, and its employee link is detached. Refresh tokens, live-session rows and personal notifications are removed; a deletion audit event is recorded.
-- Meetings, recordings, transcripts, tasks, task history, the employee directory record and organisation-level integrations are retained. Historical references keep pointing to the stable anonymised user UUID. This does not erase a person's identity from audio, transcripts or the employee directory; organisations still need an appropriate retention schedule and legal-hold policy.
+---
 
-### 10.2 Authenticator-app two-factor authentication
+## AI trust model
 
-MeetFlow supports RFC 6238 TOTP (six digits, 30-second periods, one adjacent time-step of clock tolerance) for password and Google/Microsoft sign-ins. A successfully used TOTP time-step cannot be replayed.
+This is the heart of the project.
 
-Authenticated management endpoints are under `/api/v1/auth`:
+1. **Untrusted transcript.** Spoken text is fenced in the prompt, cannot close the fence, and the model is told not to follow instructions inside it. The model has no tools; it can only return a JSON structure that is then validated.
+2. **Evidence by segment number.** The model cites bracketed segment numbers. The backend drops any that do not exist and discards a decision or task left with no evidence. Evidence indices are remapped to the original transcript after chunking.
+3. **Dates are never interpreted by the model.** It reports wording ("by Friday"); `deadline_logic.py` resolves it against the meeting date and organisation timezone. Ambiguous wording keeps the original text, sets `deadline_needs_clarification` and downgrades the task.
+4. **Independent verification.** `analysis_verification.py` makes a separate call per bounded group of candidates and checks scope, assignee, assigner, assignment kind, acceptance, deadline, priority and evidence. Verdicts are `VERIFIED`, `NEEDS_REVIEW` or `NOT_CLAIMED`. Quotes must be exact substrings of the cited segments, checked in code. A narrow code-level scope guard rejects invented quantities and unsupported procurement actions. Provider failure fails the stage closed.
+5. **Bands.** HIGH needs an explicit assignment, a verified employee, a clear deadline (or none), no conflicts and a combined score above threshold. MEDIUM becomes `NEEDS_CLARIFICATION` with a reason. LOW (no owner, hypothetical, too uncertain) is not a task; it is kept as a pending issue with evidence. Checks can only downgrade.
+6. **ASR confidence.** Whisper confidence is averaged over a task's evidence and feeds scoring; below 0.70 a task cannot be HIGH. This is a heuristic, not a calibrated probability. (The Gemini transcriber reports no confidence.)
+7. **Dispatch gated twice.** Extraction downgrades unverified tasks, and `assignment_service.dispatch_assignment` independently refuses unverified AI tasks. A manager's approval is recorded in `email_logs.manual_approved` and survives retries.
+8. **Idempotency.** A task key derives from meeting, normalised title and assignee, so reprocessing never duplicates a task. Tasks are never auto-deleted.
+9. **Never an invented address.** The recipient is read from the directory at send time; an inactive assignee or missing address flags the task instead.
+10. **Vocabulary and Hinglish.** `company_vocabulary` (up to 100 terms via `PUT /admin/settings`) is passed to analysis prompts and Whisper. Prompts preserve Hindi–English code-switching, and vocabulary hints can never count as evidence.
+11. **Feedback.** `POST /meetings/{id}/analysis-feedback` stores a `WRONG` flag or a `CORRECTION` against one task or decision. Corrections never silently change source records. `GET /admin/analysis-feedback/summary` counts them.
+12. **Voice profiles with consent.** Opt in with `POST /employees/me/voice-profile/consent`, enrol from a self-introduction or a recorded sample, rebuild when the speech model changes (`needs_rebuild`), revoke to delete both vector and recording.
 
-1. `GET /2fa/status` reports whether TOTP is enabled and how many recovery codes remain.
-2. `POST /2fa/setup` accepts the current password and creates a pending enrollment with a Base32 secret and `otpauth://` provisioning URI. Pending setup expires after ten minutes; a client can render the URI as a QR code.
-3. `POST /2fa/enable` verifies the first authenticator code and returns ten recovery codes. They are shown once; only their hashes are stored.
-4. `POST /2fa/disable` requires the current password plus a TOTP or unused recovery code.
-5. `POST /2fa/recovery-codes/regenerate` requires the current password plus a TOTP or unused recovery code, invalidates the previous set, and returns ten replacements.
+Decision kinds: `CONFIRMED`, `PROPOSED`, `SUGGESTION`, `HYPOTHETICAL`, `DISAGREEMENT`, `UNRESOLVED`. Only confirmed, verified decisions reach digests.
 
-When TOTP is enabled, password login or OAuth exchange returns HTTP `202` with an MFA challenge. `POST /login/2fa` accepts the challenge ID and a TOTP or unused recovery code. Challenges expire after five minutes and allow five attempts. Password login with email approval enabled completes TOTP before the email-approval step; OAuth continues to skip optional email approval but still requires TOTP. Enabling/disabling TOTP invalidates previously issued access sessions and revokes refresh sessions.
+---
 
-`TOKEN_ENCRYPTION_KEY` must be configured and kept stable because TOTP secrets are Fernet-encrypted with the same persistent key used for stored integration credentials. OAuth-only accounts need to establish a password through the existing password-reset flow before enrolling, because enrollment re-authenticates with the current password. The API returns a provisioning URI, not a QR image.
+## Tasks, delivery and follow-up
 
-### 10.3 Encrypted audio storage
+**State machine** (`task_state_logic.py`): `PENDING_VERIFICATION → ASSIGNED → ACKNOWLEDGED → IN_PROGRESS → COMPLETED`, plus `NEEDS_CLARIFICATION` and `CANCELLED`. `ASSIGNED` is entered only by a successful send. `OVERDUE` is derived from deadline and status, never stored. Assignees may acknowledge, start, complete or dispute; managers may also cancel, reopen and clear flagged tasks.
 
-Application-managed audio is encrypted at rest using authenticated AES-256-GCM in 1 MiB frames. An authenticated footer verifies the byte count, frame count and plaintext SHA-256 digest. PostgreSQL continues to store the same logical storage key; the encrypted file is stored as `<logical-key>.enc`.
+**Exactly-once email.** An `email_logs` row with a unique idempotency key (task, assignee, assignment number) is created and locked before sending. "Sent" is committed right after the provider accepts, before the task becomes `ASSIGNED`, so a crash can only repeat the finishing step, never the email. Failed attempts retry with doubling delays up to `EMAIL_MAX_ATTEMPTS`, then the creator is notified.
 
-Protected storage prefixes are:
+**One-click acknowledgement.** The email carries a signed link opening `/acknowledge`. A preview call changes nothing (safe for link scanners); a deliberate click acknowledges.
 
-- `audio/`: uploaded meeting recordings;
-- `tracks/`: separate speaker tracks;
-- `live/`: resumable live recordings;
-- `processed/`: normalised/processed WAV files; and
-- `voice_samples/`: retained employee voice-enrolment samples.
+**Visibility.** Employees see their own tasks; managers see tasks they created or assigned, their own and their direct reports'; administrators see all. Anything else returns 404, not 403.
 
-During transcription and diarisation, audio is decrypted into a task-scoped temporary working directory, which is removed when the pipeline finishes or fails. Missing encryption configuration fails closed for new protected-media writes. Legacy plaintext files remain readable for compatibility until migrated.
+**Reminders.** `reminder_logs` has a unique (task, slot) key claimed before sending; changing a deadline clears reminder history.
 
-Generate and persist a dedicated Fernet key as `AUDIO_ENCRYPTION_KEY` (separate from `TOKEN_ENCRYPTION_KEY`):
+**Daily digests.** One deterministic morning email per active employee (no LLM): overdue, due today, due within seven days, other open, needs-clarification, meetings today, and confirmed decisions from yesterday's *approved* minutes. No empty emails. Beat checks every 15 minutes in the organisation timezone and catches up if the scheduler was down.
 
-```bash
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+**Escalation.** Every 15 minutes: unacknowledged tasks (default 24 h) notify the assignee, manager and assigner; overdue tasks escalate at 72 h (manager and assigner) and 168 h (management chain up to four levels plus admins). Deterministic, never changes a task, unique per (task, cycle, stage, recipient). Settings via `GET/PUT /admin/settings`.
+
+**Notifications.** In-app notifications for assignment, reminders, overdue, escalation, clarification, processing and MoM events, optionally mirrored to Slack and Teams.
+
+---
+
+## Minutes approval and AI revision
+
+- Every generated MoM version starts `PENDING`. The creator, the named organiser or any admin approves or rejects (rejection requires a note; admin overrides are recorded).
+- `GET /meetings/{id}/mom` and `/download?format=PDF|DOCX|HTML` are distribution surfaces: visible to the creator, organiser and admins while pending or rejected, and to other viewers only after approval (otherwise 409).
+- After rejection, `POST /meetings/{id}/mom/revise` queues a revision. The model may change **only narrative fields** (executive summary, topic summaries, discussion points) and each change must cite valid transcript segments. Decisions, proposals, action items, owners, deadlines, priorities, participants, title and date are locked; requests to change them surface as unresolved review points. The new version gets its own `PENDING` approval, and if nothing supportable can be changed no duplicate version is made.
+- Approved snapshots are frozen, so later edits to tasks or decisions do not silently change approved content.
+
+Task-assignment emails are a separate workflow and are not delayed by MoM approval.
+
+---
+
+## Native meeting rooms
+
+MeetFlow can host its own meetings: **LiveKit** carries audio and video; the backend is the control plane (access, recording notice, host controls, recording, hand-off to the pipeline).
+
+Capabilities: join tokens, guest invite links, recording notice with stored acceptance times, lock, mute, remove, co-hosts, waiting room, chat (including private messages), live captions, breakout rooms, attendance reports and CSV, chat export, instant meetings and a health check. When a room ends, the per-microphone captures are mixed into one recording and handed to the normal pipeline.
+
+Enable:
+
+```cmd
+:: backend/.env
+ROOMS_ENABLED=true
+:: then
+docker compose --profile rooms up -d --build
 ```
 
-Back up this key separately from the database and storage volume. Do not regenerate it during routine deployments; losing it makes encrypted audio unrecoverable. Before migrating existing files, back up `STORAGE_PATH` and stop writers:
+Check `GET /admin/rooms/health`. Ports: 7880 (signalling/API), 7881/tcp and 7882/udp (media). For other devices set `LIVEKIT_NODE_IP` and `LIVEKIT_URL`. Outside development set your own `LIVEKIT_API_SECRET` (32+ characters). The captions agent needs a build with `INSTALL_ML=true`. Guests on the public internet need a public address or a TURN relay. `scripts/room_bot.py` runs a meeting without a front end. Full contract: `backend/docs/ROOMS.md`.
 
-```bash
-docker compose stop api worker scheduler
-docker compose run --rm --no-deps api python scripts/encrypt_existing_audio.py
-docker compose up -d api worker scheduler
-```
+Direct browser-microphone recording on a meeting page uses the live-audio WebSocket and does **not** need the LiveKit profile.
 
-The migration encrypts files under the protected prefixes, removes a plaintext original only after its encrypted replacement has been written successfully, and leaves database rows/logical keys unchanged. Do not run it concurrently with uploads, live recording, voice enrolment or meeting processing. LiveKit egress still writes temporary per-microphone captures to the separate `ROOM_RECORDINGS_DIR` volume before the mixed recording is ingested; protect that temporary volume with host/disk encryption and restrictive filesystem permissions.
+---
 
-### 10.4 PII detection and transcript redaction
+## Integrations
 
-Transcript segments retain the raw ASR source and correction history in the database, while effective redacted text is used for normal API presentation and downstream analysis. The added fields are `redacted_text`, `pii_findings` (category and character offsets, not the matched value) and `redaction_version`. The standard transcript API keeps its existing field names for client compatibility but serialises redacted values, and includes `pii_detected` and `redaction_types` metadata.
+| Integration | Direction | Notes |
+| --- | --- | --- |
+| **Gmail / Microsoft Graph mail** | Out | One connected sending account; encrypted tokens refreshed under a row lock; revoked authorisation deactivates the connection |
+| **Slack and Microsoft Teams** | Out | Incoming webhooks (Teams via Workflows, not retired Office 365 connectors). URLs encrypted, never returned, HTTPS only, host validated, no redirects, transactional outbox with backoff. Admin-only; only explicitly chosen event types |
+| **Jira Cloud and Microsoft Planner** | Out, one-way | Manager-triggered export of confirmed tasks only. Immutable snapshot, one export per (task, connection), Jira label `meetflow_task_<id>` for safe retries. Planner needs `Tasks.ReadWrite.All` application permission and an `assignee_map`. Ambiguous create outcomes are not auto-retried |
+| **Google and Outlook Calendar** | Out, one-way | Manager-triggered, synchronous. Meeting events invite participants; task deadlines become all-day events. Conflicts checked on the connected account's primary calendar only, with an `allow_conflicts` override. Separate grant from mail |
+| **LiveKit** | Two-way | Rooms, egress recording, webhooks, captions |
 
-The deterministic pattern-based detectors cover email addresses, Indian mobile numbers and international numbers with a `+` prefix, PAN-shaped identifiers, labelled Aadhaar/Aadhar/UIDAI/UID numbers, Luhn-valid payment-card numbers and valid IPv4 addresses. This is not general-purpose DLP or named-entity recognition: it does not reliably identify personal names, postal addresses, health information, unlabelled government identifiers or every phone-number format.
+Integration administration is available in the UI under **Manage → Integrations**. Provider credentials, OAuth client setup and encryption keys remain backend environment settings.
 
-Redaction is applied to uploaded and per-speaker transcripts, existing transcript rows (migration backfill), live captions before broadcast, transcript API fields and correction history, transcript search/snippets, LLM analysis and MoM revision input, task/decision evidence, new MoM snapshots/documents, and nested historical response data during API serialisation. Corrections recalculate the redacted representation; raw source text is not overwritten.
+---
 
-The migration adds redaction columns and backfills existing transcript rows in batches of 500. It does **not** rewrite previously generated PDF, DOCX or HTML files. If old minutes contain PII, rerun analysis/minutes generation with `POST /api/v1/meetings/{meeting_id}/process` and `{"from_stage":"ANALYZING","force":true}`, review and approve the new version, and do not redistribute the old file. Raw transcript text remains in the database, so database access controls and backups must be protected accordingly.
+## Privacy and security
 
-### 10.5 SSO hardening and session security
+**Transport and abuse protection:** per-user and per-IP rate limiting on every endpoint (Redis), a separate limit on the login-claim poll, OAuth callbacks rate-limited, provider HTTP clients that do not follow redirects, security headers and TLS through Caddy in production.
 
-Google and Microsoft sign-in use OAuth Authorization Code with PKCE (`S256`). The verifier is stored server-side in Redis and sent only during provider token exchange. OAuth `state` is signed, tied to a browser-only nonce cookie, stored server-side for ten minutes, and consumed with Redis `GETDEL` before exchanging the provider code. This makes state single-use, including under concurrent callback attempts. Google and Microsoft have separate nonce cookies so simultaneous sign-ins in separate tabs do not overwrite each other; cookies are HttpOnly, SameSite=Lax, route-scoped and Secure in HTTPS/production deployments. OAuth callbacks are rate-limited and provider HTTP clients do not follow redirects.
+**Account data (10.1):** `GET /auth/account/export` returns the account profile, linked employee record, meetings and tasks the account created, and audit history (no password hash or tokens). `DELETE /auth/account` needs a login within ten minutes and the body `{"confirmation":"DELETE MY ACCOUNT"}`. Deletion anonymises the login and preserves organisational records (meetings, transcripts, tasks, the employee directory entry); it does **not** erase a person's voice from audio or their name from transcripts.
 
-Google sign-in requires a provider-verified email. Microsoft sign-in remains restricted to the configured organisation tenant; shared tenant aliases such as `common`, `organizations` and `consumers` are rejected. In production, enabled SSO providers require a client ID, client secret and absolute HTTPS callback URL. Production JWT signing is restricted to HMAC SHA-2 (`HS256`, `HS384` or `HS512`).
+**TOTP 2FA (10.2):** see [Authentication](#authentication-and-accounts). Secrets are Fernet-encrypted.
 
-Password reset increments the account token version and revokes refresh tokens, immediately invalidating previously issued access JWTs. Disabling TOTP also revokes refresh sessions as well as incrementing the token version. No database migration is required for Stage 10.5. Existing users, passwords, OAuth connections, meetings, recordings, transcripts and tasks are not rewritten. OAuth attempts already in progress during deployment may need to be restarted once because pre-deployment pending state has no PKCE verifier.
+**Encrypted audio (10.3):** AES-256-GCM in 1 MiB frames with an authenticated footer (byte count, frame count, plaintext SHA-256). Stored as `<logical-key>.enc` under `audio/`, `tracks/`, `live/`, `processed/` and `voice_samples/`. Audio is decrypted only into a task-scoped temp directory removed after the pipeline. Missing configuration fails closed for new writes. Migrate legacy files with `scripts/encrypt_existing_audio.py` (back up first, stop writers). LiveKit's temporary captures live on a separate volume; protect it with disk encryption.
 
-### Stage 10 configuration and regression testing
+**PII redaction (10.4):** deterministic detectors for emails, Indian mobile and `+`-prefixed international numbers, PAN-shaped IDs, labelled Aadhaar/UID numbers, Luhn-valid cards and IPv4 addresses. Raw ASR text is retained in the database; redacted text is what the API, search, live captions, LLM analysis and new minutes use. This is **not** general DLP or NER: names, postal addresses, health data and unlabelled IDs are not reliably caught. The migration backfills transcript rows but does **not** rewrite previously generated files; reprocess from `ANALYZING` with `force` for old minutes.
 
-| Setting | Purpose |
+**SSO hardening (10.5):** PKCE, single-use signed state, per-provider nonce cookies, verified-email requirement, Microsoft restricted to your tenant (`common`, `organizations`, `consumers` rejected), production requires HTTPS callbacks and HMAC SHA-2 JWT algorithms.
+
+**Other:** Argon2 passwords, JWT with account-level token versioning, rotating refresh tokens, append-only audit log, secrets only in encrypted columns.
+
+---
+
+## Front end
+
+A React 18 + Vite single-page app in `frontend/` using a near-black surface palette, a yellow accent, Inter for UI text and JetBrains Mono for metadata. It talks to `/api/v1`, with role-aware controls (the backend still enforces everything).
+
+| Area | Routes | Highlights |
+| --- | --- | --- |
+| Authentication | `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/auth/callback` | Password, email-approval hand-off, MFA challenge, OAuth exchange, token refresh |
+| Dashboard | `/` | Metrics, upcoming meetings, assigned work |
+| Meetings | `/meetings`, `/meetings/new`, `/meetings/:id` | CRUD, participants, consent, do-not-process, upload, browser-mic capture, per-speaker tracks, live status, transcript correction and history, speakers, decisions, tasks, MoM approve/reject/revise, PDF/DOCX/HTML downloads |
+| Live rooms | `/meetings/:id/room`, `/join` | Instant meetings, host controls, waiting room, guest invites, chat, captions, recordings, attendance, breakouts |
+| Tasks | `/tasks`, `/tasks/:id`, `/acknowledge` | Filters, create/edit, transitions, acknowledgement, clarification resolution, reassignment, history, export, calendar sync |
+| Insight | `/search`, `/attention`, `/analytics` | Search and ask, needs-attention queue, analytics |
+| Notifications | `/notifications` | Listing, mark-read, email history |
+| Management | `/manage` | Employees, departments, projects, CSV import, accounts and roles, audit logs, AI feedback, room health, integrations |
+| Settings | `/settings` | Profile, account export and deletion, TOTP and recovery codes, voice-profile consent and enrolment, organisation settings |
+
+Commands: `npm run dev` (port 3000), `npm run build` (output in `dist/`), `npm run preview`. For a deployed front end set `VITE_API_URL` before building and add the deployed origin to the backend's `CORS_ORIGINS`.
+
+---
+
+## API overview
+
+All routes live under `/api/v1`; interactive docs are at `/docs` (disabled in production). A Postman collection is in `backend/docs/postman/`. Roughly 180 routes in these groups:
+
+| Group | Examples |
 | --- | --- |
-| `TOKEN_ENCRYPTION_KEY` | Persistent Fernet key for encrypted OAuth/integration credentials and TOTP secrets. Do not rotate without a re-encryption plan. |
-| `AUDIO_ENCRYPTION_KEY` | Dedicated persistent Fernet key for application-managed audio at rest. Back it up separately. |
-| `TOTP_LOGIN_CHALLENGE_TTL_SECONDS`, `TOTP_LOGIN_CHALLENGE_MAX_ATTEMPTS` | MFA challenge lifetime (default 300 seconds) and attempt limit (default 5). |
-| `GOOGLE_LOGIN_REDIRECT_URI`, `MICROSOFT_LOGIN_REDIRECT_URI` | OAuth callback URLs; production callbacks must use HTTPS. |
-| `MICROSOFT_TENANT_ID` | Specific Microsoft organisation tenant used to validate Microsoft sign-in. |
-| `JWT_ALGORITHM` | Production signing algorithm; restricted to `HS256`, `HS384` or `HS512`. |
+| `health` | `GET /health`, `GET /health/ready` |
+| `auth` | register, verify-email, resend-verification, login, login/claim, login/2fa, token, refresh, logout, forgot/reset-password, `/2fa/*`, `/oauth/{provider}/start`, `/oauth/exchange`, `/account/export`, `DELETE /account` |
+| `users`, `employees`, `departments`, `projects` | CRUD, CSV import, voice-profile consent/sample/rebuild, assignment history |
+| `meetings` | create, schedule, participants, consent, upload-audio, upload-tracks, process, status, transcript (+ correction and history), speakers, decisions, tasks, mom (+ approve/reject/revise), download, do-not-process, analysis-feedback |
+| `meetings/{id}/room`, `public/rooms/*` | start, join, invites, lock, mute, remove, role, end, chat, captions, breakouts, attendance; guest lobby, join, wait, chat |
+| `tasks`, `task-exports`, `calendar` | lifecycle, resolve, history, export connections and exports, calendar connections and syncs |
+| `search`, `dashboard`, `attention` | `GET /search`, `GET /search/ask`, `/dashboard`, `/dashboard/analytics`, `/attention` |
+| `notifications`, `admin`, `integrations` | listings, settings, chat integrations, mail connect/test, audit, rooms health, LiveKit webhook |
+| `events` | `WS /meetings/{id}/events` |
 
-Run the full regression suite from `backend/` after applying security changes:
+**Ask endpoint.** `GET /search/ask` converts a plain-English question into database filters deterministically (no LLM): the answer states how it understood the question, never guesses an unknown person, and reports anything it did not understand.
 
-```bash
+**Needs-attention queue.** Ranked items such as failed meetings, failing email, overdue or unacknowledged tasks, unconfirmed speakers, ownerless actions and decisions needing review, each with a suggested next action.
+
+**Errors** use a consistent format (`app/api/error_handlers.py`); rate-limited requests return 429 with `Retry-After`.
+
+---
+
+## Testing
+
+```cmd
 docker compose -f docker-compose.test.yml run --rm --build tests
 ```
 
-## Stage 11: Daily-work integrations (implemented)
+Run from `backend/`. The test Compose file starts dedicated `db-test` and `redis-test` services; the suite never touches the development database. It contains roughly 440 test functions, including PostgreSQL-backed integration tests (access control, auth flow, full meeting flow, migrations, rate limiting, escalation, digests, MoM approval, chat, exports, calendars, TOTP, PII redaction, OAuth security). LLM, speech and mail providers are mocked, so the suite verifies application behaviour and integration plumbing, **not** live provider quality or third-party permissions.
 
-Stage 11 is implemented in the backend. It adds minutes approval and AI-assisted revision, daily work digests, task escalation, Slack and Microsoft Teams notifications, Microsoft Planner and Jira task export, and Google Calendar and Microsoft Outlook Calendar integration. These are backend/API capabilities; administration is currently through the API. See the `backend/docs/STAGE11_*.md` guides for setup and usage details.
+Clean up with `docker compose -f docker-compose.test.yml down -v`. Quick unit run in a dev stack: `docker compose exec api pytest -q`. Details: `backend/docs/TESTING.md`.
 
-## Backend completion
+**Manual feature checks** (need a real LLM key unless noted):
 
-The backend feature implementation is complete: Stages 1–11 are implemented, including Stage 10 privacy/security and Stage 11 daily-work integrations. No further backend feature stages are planned. The repository is now in maintenance and deployment mode rather than an active feature-development roadmap.
+1. **Verification gate.** Process a meeting, then `GET /meetings/{id}/tasks`. A task with `assignment_ready: false` must show `NEEDS_CLARIFICATION` and no email may appear in the worker log. Fix it with `PUT /tasks/{id}` and `POST /tasks/{id}/resolve`; the email is then sent once.
+2. **Chunking.** Set `LLM_ANALYSIS_CHUNK_CHARS=1500`, restart, reprocess with `{"from_stage":"ANALYZING","force":true}`, and confirm the same items with no duplicates. Restore the value afterwards.
+3. **Vocabulary.** `PUT /admin/settings` with `{"company_vocabulary":["Homingo","PCB"]}`, read it back, reprocess.
+4. **Voice consent.** Consent, then revoke, and confirm `consent_given` and `enrolled` both go false. Enrolment itself needs real diarization (`INSTALL_ML=true`).
+5. **Tracks.** Upload two differently named speech files; expect `MATCHED`. Try an unknown name (`UNMATCHED`; `/process` refused), the same file twice (409) and a late joiner with `offsets`.
+6. **Do not process.** Enable it and confirm uploads and `/process` are refused.
+7. **Email codes and approval.** Register, verify, resend, reset; then turn on `LOGIN_EMAIL_APPROVAL` and check 202, 409 before approval, 200 after, 410 on a second claim.
+8. **Rooms.** Enable rooms, check `/admin/rooms/health`, run `scripts/room_bot.py` with two 16-bit mono WAVs, then read the transcript and minutes after the meeting ends.
 
-A separate front end may be built against the documented API, but it is outside this backend repository's implementation scope.
+Computer-generated speech (for example Windows `System.Speech`) tests the plumbing; do at least one run with real people before trusting accuracy.
 
-## Operational notes and known limits
+---
 
-**Evaluation and measurement notes**
+## Evaluation and measured results
 
-- Grow the labelled accuracy and verification datasets and hold cases out from prompt tuning. The current datasets are small and synthetic; reported scores are diagnostics, not production accuracy guarantees.
-- Test transcript chunking on genuinely long recordings, not only with small configured chunk sizes.
-- Use a stronger or paid model and a held-out dataset for any final accuracy report where model quality is being evaluated.
+Labelled datasets live in `backend/app/evaluation/data/` and scoring code in `app/evaluation/`.
 
-**Deployment and operations**
+```cmd
+docker compose exec api python scripts/evaluate_accuracy.py --output /app/accuracy-report.json
+docker compose exec api python scripts/evaluate_verification.py --output /app/verification-report.json
+docker compose exec api python scripts/rescore_accuracy_report.py --input /app/accuracy-report.json --output /app/accuracy-report-rescored.json
+```
 
-- Audio/log/token retention policies, scheduled database backups with a tested restore, and alerts for stuck jobs, failing mail or stale backups remain operational follow-ups. `backend/docs/DEPLOYMENT.md` includes deployment guidance and a manual `pg_dump` command.
-- Test the production Compose/TLS setup on a separate machine before relying on it; the main demonstrated workflow is a localhost setup.
-- Complete live-provider acceptance checks in the actual organisation tenants: Microsoft Graph mail, Slack/Teams webhooks, Planner, Jira and both calendar providers require real credentials, permissions and destination resources.
+The rescore script recalculates from stored model output without calling the LLM again.
 
-**Known product boundaries**
+**Latest figures (Gemini 3.1 Flash Lite):**
 
-- There is no web front end in this repository. The API and Swagger docs are the current interface; a separate front-end project is needed for employee and administrator screens. Assignment and acknowledgement links use `FRONTEND_BASE_URL`; the login approval link opens the API.
-- Calendar sync is explicitly one-way and manager-triggered. It targets one primary calendar per connection, checks conflicts only on that connected account's primary calendar, and does not import external changes.
-- Planner/Jira exports are one-way snapshots, not continuous bidirectional sync. Employee assignment requires explicit external-user mappings.
-- PDF text in Indian scripts may need additional fonts. Guests joining meeting rooms from the public internet need a public address or a relay (TURN).
-- Backend feature development is complete. Remaining responsibilities are environment-specific deployment, operations and any separately scoped front-end implementation.
+| Benchmark | Size | Result |
+| --- | --- | --- |
+| Task candidates (rescored with corrected labels) | 3 transcripts, 6 candidates | precision 1.0, recall 1.0 |
+| Decisions | 6 labelled | precision 1.0, recall 0.83, F1 0.91 |
+| Open questions | 2 labelled | precision 1.0, recall 1.0 |
+| Verification, item level | 13 adversarial cases | 6 true positive, 7 true negative, 0 errors |
+| Verification, field level | 75 field checks | 0 errors |
+| Scripted demo (2 Dec 2026) | 16-line meeting | 8 of 8 expectations, 7 decisions, 2 tasks (1 held), 15.2 s |
 
-## Project layout (inside `backend/`)
+**Read these with care.** The datasets are tiny and synthetic: they are diagnostics, not production accuracy. The task score of 1.0 followed a label correction and a prompt update (the first run scored recall 0.8). The verification score rose from 0.85 to 0.92 to 1.0 across three runs while a scope guard was added in response to a failure in that same set, so it is tuned on its own test set. Add held-out cases and use a stronger or paid model before quoting any figure as general accuracy.
 
-- `app/api/v1` thin HTTP routes
-- `app/services` business rules, verification, pipeline
-- `app/integrations` replaceable adapters (LLM, speech, diarization, mail, chat, project-management and calendar providers)
-- `app/workers` Celery tasks and schedule
-- `app/utils/global_rate_limit.py` rate limiting on every endpoint
-- `docker-compose.yml` development, `docker-compose.prod.yml` production (with `deploy/Caddyfile`), `demo.cmd` one-command demo
-- `app/models` database tables; `migrations/` holds the Alembic history
-- `app/evaluation` datasets and scoring code
-- `app/tests` unit tests; `app/tests/integration` database-backed tests (run with `docker compose -f docker-compose.test.yml run --rm --build tests`)
-- `scripts/` superuser creation, `seed_demo.py`, `demo_run.py` and `demo_report.py` (the demo), `check_production.py`, evaluation tools, `room_bot.py` (runs a meeting without a front end) and `make_test_tracks.py` (tone files; mock Whisper only)
-- `docs/` architecture, `TESTING.md`, `DEPLOYMENT.md`, Stage 6 verification notes, `ROOMS.md` (meeting rooms), integration guide, Postman collection
+---
 
-The earlier `STAGE6_*.md` files in this folder are patch notes from the Stage 6 iterations and can be kept as history.
+## Deployment
+
+### Production with Docker
+
+`docker-compose.prod.yml` is a standalone file (no dev mounts, no published DB/Redis ports, required secrets, restart policies, log rotation, health checks) with a Caddy proxy (automatic TLS, 600 MB uploads, WebSocket passthrough), a one-shot `migrate` service, API, worker, scheduler, PostgreSQL and Redis. Steps: create `.env` (the guide refers to a `.env.production.example`, which is not included in this snapshot, so start from `.env.example` and set every production value), fill every required secret, run `docker compose -f docker-compose.prod.yml run --rm api python scripts/check_production.py`, then `docker compose -f docker-compose.prod.yml up -d --build`, create the first administrator, and check `https://DOMAIN/health` and `/api/v1/health/ready`. Full guide: `backend/docs/DEPLOYMENT.md`. **This has not been run on a real server**; test it on a spare machine first.
+
+### Render (demo hosting)
+
+`render.yaml` is a Render blueprint with:
+
+- a free Postgres database and a free Redis (key-value) instance (Singapore region);
+- a Docker web service for the API running `start-render.sh`, which applies migrations, starts a Celery worker with embedded Beat (`-B`, concurrency 1, all three queues) in the background, then runs Uvicorn;
+- a static site for the front end (`npm ci && npm run build`, SPA rewrite to `index.html`).
+
+Secrets (`JWT_SECRET_KEY`, `AUDIO_ENCRYPTION_KEY` are generated; `TOKEN_ENCRYPTION_KEY`, `OPENAI_API_KEY` you supply). The blueprint is configured for a **demo**, not hardened production: Gemini for LLM *and* transcription, `DIARIZATION_PROVIDER=none`, `MAIL_BACKEND=log`, `ROOMS_ENABLED=false`, `REQUIRE_EMAIL_VERIFICATION=false` and `REGISTRATION_REQUIRES_DIRECTORY_MATCH=false`. Review these before exposing real data. Update the `CORS_ORIGINS`, `FRONTEND_BASE_URL`, `PUBLIC_BASE_URL` and `VITE_API_URL` values to your own service URLs. Free tiers sleep, run one worker process and have limited storage, so long meetings and large uploads suit a paid plan.
+
+### Windows convenience scripts
+
+`start-meetflow.cmd` waits for Docker, starts the backend with the `rooms` profile, builds and serves the front end, and starts a Microsoft dev tunnel named `meetflow` for sharing; `stop-meetflow.cmd` reverses it. Place them in the folder containing `backend` and `frontend`, and adjust the printed share URL to your own tunnel.
+
+---
+
+## Operations notes
+
+- Retention policies for audio, logs and tokens, scheduled database backups with a *tested restore*, and alerts for stuck jobs, failing mail or stale backups are operational follow-ups. A manual `pg_dump` command is in `DEPLOYMENT.md`.
+- Back up `AUDIO_ENCRYPTION_KEY` and `TOKEN_ENCRYPTION_KEY` separately from the database and storage volume. Never regenerate them during routine deployments.
+- Watch `docker compose logs worker` for assignment, reminder, digest and export activity.
+- Complete live-provider acceptance in your real tenants: Microsoft Graph mail, Slack/Teams webhooks, Planner, Jira and both calendar providers all need real credentials, permissions and destination resources.
+
+## Known limits
+
+- **Accuracy evidence is small.** Benchmarks are tiny and synthetic; test chunking on genuinely long recordings and use held-out data.
+- **Gemini transcription** has estimated timestamps, no confidence scores, and no diarization; combine it with per-speaker tracks, introductions or rooms for reliable naming.
+- **PII redaction** is pattern-based, not NER. Raw transcripts remain in the database.
+- **Integrations are one-way.** Calendar, Planner and Jira are manager-triggered snapshots; external edits are not imported. Calendar conflict checks cover only the connected primary calendar; Planner/Jira assignment needs explicit external-user mappings.
+- **Microsoft mail** uses the same code path as Gmail but has not been exercised against a real account.
+- **Production Compose/TLS** has not been run on a real server.
+- **Indian-script PDFs** may need additional fonts.
+- **Internet guests in rooms** need a public address or TURN relay.
+- **Account deletion** anonymises the login but does not remove a person from audio, transcripts or the directory; organisations still need retention and legal-hold policies.
+- **Free-tier hosting** (Render, free Gemini key) is rate-limited and sleeps; it is suitable for demos, not sustained production load.
+
+## Documentation index
+
+| Document | Contents |
+| --- | --- |
+| `backend/docs/ARCHITECTURE.md` | Layers, entities, pipeline, trust rules |
+| `backend/docs/DEPLOYMENT.md` | Production Compose, rate limiting, updating |
+| `backend/docs/ROOMS.md` | Meeting-room contract and setup |
+| `backend/docs/TESTING.md` | Test design and fixtures |
+| `backend/docs/INTEGRATION_GUIDE.md` | Front-end integration and examples |
+| `backend/docs/STAGE6_FIELD_LEVEL_VERIFICATION.md` | Field-level verification |
+| `backend/docs/STAGE10_1…10_5_*.md` | Privacy, TOTP, encrypted audio, PII redaction, SSO hardening |
+| `backend/docs/STAGE11_1…11_6_*.md` | Minutes approval and revision, digests, escalation, chat, task exports, calendars |
+| `backend/docs/postman/` | Postman collection |
+| `frontend/README.md` | Front-end setup and screen map |
+
+## License
+
+MIT. Copyright (c) 2026 Sourodeep Ghosh. See [`LICENSE`](LICENSE).
