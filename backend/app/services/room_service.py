@@ -60,8 +60,15 @@ def require_enabled(settings: Settings) -> None:
         raise ServiceError(503, "Meeting rooms need their own LIVEKIT_API_SECRET (32+ characters) in production.")
 
 
+def _is_recorded(meeting: Meeting) -> bool:
+    # Before the room opens, room_recording isn't set yet; mirror what _open_room will decide.
+    if meeting.room_state in (None, "NONE"):
+        return not meeting.do_not_process
+    return meeting.room_recording
+
+
 def _notice(meeting: Meeting, settings: Settings) -> str | None:
-    return settings.room_recording_notice if meeting.room_recording else None
+    return settings.room_recording_notice if _is_recorded(meeting) else None
 
 
 def _is_host(user: User, meeting: Meeting) -> bool:
@@ -119,7 +126,7 @@ async def _state(db: AsyncSession, settings: Settings, meeting: Meeting, can_man
                                   present=p.joined_at is not None and p.left_at is None, joined_at=p.joined_at, left_at=p.left_at,
                                   notice_accepted_at=p.notice_accepted_at) for p in rows]
     waiting = sum(1 for p in rows if p.admission == "WAITING")
-    return RoomState(meeting_id=meeting.id, room_state=meeting.room_state, locked=meeting.room_locked, recording=meeting.room_recording,
+    return RoomState(meeting_id=meeting.id, room_state=meeting.room_state, locked=meeting.room_locked, recording=_is_recorded(meeting),
                      recording_notice=_notice(meeting, settings), started_at=meeting.room_started_at, ended_at=meeting.room_ended_at,
                      present_count=sum(1 for p in people if p.present), can_manage=can_manage, participants=[p for p, r in zip(people, rows) if r.admission == "ADMITTED"],
                      waiting_room=meeting.room_waiting, waiting_count=waiting, captions_enabled=meeting.room_captions)
@@ -256,7 +263,7 @@ async def _invited_meeting(db: AsyncSession, settings: Settings, token: str) -> 
 async def preview_invite(db: AsyncSession, settings: Settings, token: str) -> InvitePreview:
     require_enabled(settings)
     meeting = await _invited_meeting(db, settings, token)
-    return InvitePreview(meeting_title=meeting.title, room_state=meeting.room_state, locked=meeting.room_locked, recording=meeting.room_recording,
+    return InvitePreview(meeting_title=meeting.title, room_state=meeting.room_state, locked=meeting.room_locked, recording=_is_recorded(meeting),
                          recording_notice=_notice(meeting, settings))
 
 
